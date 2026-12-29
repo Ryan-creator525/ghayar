@@ -701,6 +701,15 @@ const input = {gas:0, brake:0, left:0, right:0, axis:0};
 let MENU = true;
 let PANEL = 'home';
 let qualityBloom = 1;
+let POST_OFF = false;
+let FPS = 0;
+const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+const QP = {
+  fast: {dpr:1.0,  scale:0.78, post:false, fogFar:470, fogNear:130, buildA:30, buildB:30, buildC:26, props:true,  trees:true,  shops:true,  signs:true,  stars:false, refl:false, speedLines:true,  cars:2},
+  bal:  {dpr:1.25, scale:1.0,  post:true,  fogFar:600, fogNear:170, buildA:34, buildB:34, buildC:30, props:true,  trees:true,  shops:true,  signs:true,  stars:true,  refl:true,  speedLines:true,  cars:4},
+  high: {dpr:1.75, scale:1.0,  post:true,  fogFar:900, fogNear:230, buildA:44, buildB:44, buildC:40, props:true,  trees:true,  shops:true,  signs:true,  stars:true,  refl:true,  speedLines:true,  cars:4}
+};
+function qp(){ return QP[SET.quality] || QP.fast; }
 let ONLINE = false;
 let RACE = {len: 2000, done: false, place: 1, time: 0, maxSpeed: 0};
 let PAUSED = false;
@@ -752,6 +761,15 @@ function step(dt){
   dt = Math.min(dt, 0.05);
   if(MENU){
     simTime += dt;
+    /* cars speeding past behind the menu: cheap, no physics */
+    for(const t of traffic){
+      t.d += t.speed * dt * 1.35;
+      if(t.d > 150) t.d = -55 - Math.random()*40;
+      t.z = car.z - Math.max(-40, Math.min(300, t.d + 14));
+      t.g.position.set(t.x, 0, t.z);
+      t.g.rotation.y = 0;
+      for(const w of t.wheels) w.rotation.x -= t.speed*dt/0.37;
+    }
     const a = simTime*0.32;
     const r = 8.8;
     const want = new THREE.Vector3(car.x + Math.sin(a)*r, 2.45 + Math.sin(a*0.6)*0.25, car.z + Math.cos(a)*r);
@@ -849,7 +867,7 @@ function step(dt){
 }
 
 /* ------------------------------------------------------------------ world recycling */
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0,1,0);
 
 function updateWorld(dt){
   road.position.z = car.z - ROAD_LEN/2 + 40;
@@ -867,7 +885,7 @@ function updateWorld(dt){
   for(const b of buildings){
     if(b.z - car.z > 70) b.z -= SPAN_B;
     _p.set(b.x, 0, b.z);
-    _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.rot);
+    _q.setFromAxisAngle(_up, b.rot);
     _s.set(b.w, b.h, b.d);
     _m.compose(_p, _q, _s);
     b.inst.setMatrixAt(b.i, _m);
@@ -878,7 +896,7 @@ function updateWorld(dt){
     s.z = s.b.z + s.dz;
     s.x = s.b.x - s.side*(s.b.w/2 + 0.15);
     _p.set(s.x, s.y, s.z);
-    _q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0);
+    _q.identity();
     _s.set(s.w, s.h, 0.2);
     _m.compose(_p, _q, _s);
     s.inst.setMatrixAt(s.i, _m);
@@ -989,6 +1007,7 @@ function updateWorld(dt){
     RACE.place = 1 + traffic.filter(function(t){ return t.d > car.dist; }).length;
     if(car.dist >= RACE.len){
       RACE.done = true;
+      netFinish();
       RACE.time = simTime;
       RACE.place = 1 + traffic.filter(function(t){ return t.d >= RACE.len; }).length;
     }
@@ -1165,7 +1184,11 @@ function layoutHud(){
   L.menu = menuLayout();
   L.home = homeLayout();
   L.settings = settingsLayout();
-  L.menuItems = (PANEL === 'home') ? L.home.items : (PANEL === 'settings' ? L.settings.items : L.menu.items);
+  L.net = netLayout();
+  L.menuItems = (PANEL === 'home') ? L.home.items
+    : (PANEL === 'settings') ? L.settings.items
+    : (PANEL === 'net' || PANEL === 'code') ? L.net.items
+    : L.menu.items;
 }
 
 /* ------------------------------------------------------------------ car choice + tilt */
@@ -1184,7 +1207,7 @@ function requestTilt(){
 
 /* ------------------------------------------------------------------ menu */
 /* ------------------------------------------------------------------ settings + language */
-const DEFAULTS = {sound:true, vol:0.7, quality:'high', ctrl:'wheel', arrows:true, lang:'ar'};
+const DEFAULTS = {sound:true, vol:0.7, quality:'fast', ctrl:'wheel', arrows:true, lang:'ar'};
 let SET = (function(){
   try{
     const raw = localStorage.getItem('dos.settings');
@@ -1197,12 +1220,41 @@ let LANG = SET.lang || 'ar';
 ctrlMode = SET.ctrl || 'wheel';
 function setLang(l){ LANG = (l === 'en') ? 'en' : 'ar'; SET.lang = LANG; saveSet(); layoutHud(); }
 function applyQuality(){
-  const q = SET.quality;
-  DPR = Math.min(window.devicePixelRatio || 1, q === 'high' ? 1.75 : (q === 'bal' ? 1.35 : 1.0));
+  const P = qp();
+  POST_OFF = !P.post;
+  DPR = Math.min(window.devicePixelRatio || 1, P.dpr) * (P.scale || 1);
   renderer.setPixelRatio(DPR);
-  qualityBloom = (q === 'fast') ? 0.4 : 1;
+  qualityBloom = P.post ? 1 : 0;
+  if(scene.userData.stars) scene.userData.stars.visible = P.stars && THEME !== 'day';
+  if(typeof trees !== 'undefined') for(const tr of trees){ tr.trunkInst.visible = P.trees; tr.canopyInst.visible = P.trees; }
+  if(typeof shops !== 'undefined') for(const sh of shops) sh.inst.visible = P.shops;
+  if(typeof signs !== 'undefined') for(const sg of signs) sg.inst.visible = P.signs;
+  if(signRefl) signRefl.visible = P.refl;
+  const envI = P.refl ? 1.0 : 0;
+  road.material.envMapIntensity = P.refl ? 0.35 : 0;
+  curbMat.envMapIntensity = P.refl ? 0.3 : 0;
+  kerbMat.envMapIntensity = P.refl ? 0.35 : 0;
+  bMatA.envMapIntensity = P.refl ? 0.45 : 0;
+  bMatB.envMapIntensity = P.refl ? 0.4 : 0;
+  bMatC.envMapIntensity = P.refl ? 0.55 : 0;
+  applyBuildingBudget();
+  if(lampPoolMat) lampPoolMat.opacity = P.refl ? 0.09 : 0;
   resize();
   applyTheme(THEME);
+  scene.fog.far = P.fogFar;
+  scene.fog.near = P.fogNear;
+}
+function applyBuildingBudget(){
+  const P = qp();
+  const budgets = [P.buildA, P.buildB, P.buildC];
+  let gi = 0;
+  for(const w of buildingMeshes){
+    if(!w.inst.userData.total) w.inst.userData.total = w.inst.count;
+    const total = w.inst.userData.total;
+    const want = Math.min(w.inst.userData.total, budgets[gi] || 20);
+    w.inst.count = want;
+    gi++;
+  }
 }
 
 const EN = {
@@ -1499,6 +1551,7 @@ function drawHome(){
 
 function drawMenu(){
   if(PANEL === 'home'){ drawHome(); return; }
+  if(PANEL === 'net' || PANEL === 'code'){ drawNet(); return; }
   const g = hctx, S = Math.min(W,H);
   const M = (PANEL === 'settings') ? L.settings : L.menu;
   const P = M.P;
@@ -1506,6 +1559,10 @@ function drawMenu(){
   drawTitleBlock(P, S);
   drawRows(M, S);
   if(PANEL === 'settings'){
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = 'rgba(198,255,61,0.9)';
+    g.font = fk(800, S*0.030);
+    g.fillText('FPS ' + FPS + '  ·  ' + Math.floor(W*DPR) + '×' + Math.floor(H*DPR), P.px + P.pw/2, H*0.155);
     bigButton(M.back, S, 'dark');
     bigButton(M.reset, S, 'red');
   } else {
@@ -1554,7 +1611,7 @@ function drawHud(){
     return;
   }
 
-  if(MENU){ drawMenu(); return; }
+  if(MENU){ if(NET.pending && NET.startAt) drawCountdown(); else drawMenu(); return; }
   if(RACE.done){ drawResult(); return; }
   if(PAUSED){ drawPause(); return; }
 
@@ -1850,6 +1907,12 @@ function drawResult(){
   g.fillStyle = 'rgba(234,240,255,0.7)';
   g.font = '400 ' + Math.round(S*0.026) + 'px "Noto Kufi Arabic", system-ui, sans-serif';
   g.fillText('أعلى سرعة ' + Math.round(RACE.maxSpeed*3.6) + ' كم/س', W/2, py + ph*0.58);
+  if(ONLINE && NET.order && NET.order.length){
+    g.fillStyle = 'rgba(198,255,61,0.85)';
+    g.font = '700 ' + Math.round(S*0.024) + 'px "Noto Kufi Arabic", system-ui, sans-serif';
+    const line = NET.order.map(function(p){ return p.place + '. ' + p.name; }).join('   ');
+    g.fillText(line.slice(0, 70), W/2, py + ph*0.66);
+  }
   const b = {x: W/2 - S*0.18, y: py + ph*0.72, w: S*0.36, h: S*0.11};
   L.resultBtn = b;
   g.fillStyle = 'rgba(198,255,61,0.95)';
@@ -1890,6 +1953,11 @@ function resetRace(){
 
 /* ------------------------------------------------------------------ render */
 function render(){
+  if(POST_OFF){
+    renderer.setRenderTarget(null);
+    renderer.render(scene, cam);
+    return;
+  }
   renderer.setRenderTarget(rtScene);
   renderer.render(scene, cam);
 
@@ -1953,7 +2021,18 @@ function setKey(k, on){
   if(k.indexOf('ctrl:') === 0){ ctrlMode = k.slice(5); requestTilt(); return; }
   if(k === 'mode:offline'){ ONLINE = false; return; }
   if(k === 'mode:online'){ ONLINE = true; return; }
-  if(k === 'start'){ resetRace(); MENU = false; PANEL = 'home'; return; }
+  if(k === 'start'){ if(ONLINE){ PANEL = 'net'; layoutHud(); return; } resetRace(); MENU = false; PANEL = 'home'; return; }
+  if(k === 'net:create'){ netCreate(); PANEL = 'net'; layoutHud(); return; }
+  if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); return; }
+  if(k === 'net:start'){ netSend({t:'start'}); return; }
+  if(k === 'net:leave'){ netLeave(); PANEL = 'home'; layoutHud(); return; }
+  if(k.indexOf('key:') === 0){
+    const v = k.slice(4);
+    if(v === 'del'){ NET.keypad = NET.keypad.slice(0, -1); }
+    else if(v === 'ok'){ if(NET.keypad.length === 6){ netJoin(NET.keypad); PANEL = 'net'; } }
+    else if(NET.keypad.length < 6){ NET.keypad += v; }
+    layoutHud(); return;
+  }
   if(k === 'pause'){ PAUSED = false; MENU = true; PANEL = 'home'; layoutHud(); return; }
   if(k === 'options'){ PANEL = 'options'; layoutHud(); return; }
   if(k === 'settings'){ PANEL = 'settings'; layoutHud(); return; }
@@ -1983,6 +2062,15 @@ function setKey(k, on){
   if(k === 'sl') input.left = on ? 1 : 0;
   if(k === 'sr') input.right = on ? 1 : 0;
 }
+function clearInputs(){
+  activePointers.clear();
+  input.gas = 0; input.brake = 0; input.left = 0; input.right = 0; input.axis = 0;
+}
+window.addEventListener('blur', clearInputs);
+document.addEventListener('visibilitychange', function(){ if(document.hidden) clearInputs(); });
+canvas.addEventListener('pointercancel', e => { activePointers.delete(e.pointerId); clearInputs(); });
+canvas.addEventListener('lostpointercapture', e => { activePointers.delete(e.pointerId); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => {
   try { canvas.setPointerCapture(e.pointerId); } catch(err) {}
   audioInit();
@@ -2038,15 +2126,218 @@ let last = performance.now();
 let running = true;
 let rafId = 0;
 let frames = 0;
+
+/* ------------------------------------------------------------------ online rooms */
+const NET_URL = qs.get('srv') || 'wss://dos-race.deno.dev';
+const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false};
+const remoteCars = [];
+for(let i=0;i<5;i++){
+  const c = makeCar({simple:true, color:[0x8c1d2a,0x2a6f4a,0x6a4a8c,0xb8862a,0x2a4a8c][i]});
+  c.group.visible = false;
+  scene.add(c.group);
+  remoteCars.push(c);
+}
+function netSend(o){ try { if(NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(o)); } catch(e){} }
+function netConnect(cb){
+  if(NET.ws && NET.ws.readyState === 1){ cb && cb(); return; }
+  NET.err = ''; NET.msg = 'بوصّل بالسيرفر…';
+  try { NET.ws = new WebSocket(NET_URL); } catch(e){ NET.err = 'مش قادر أوصل للسيرفر'; NET.msg = ''; return; }
+  NET.ws.onopen = function(){ NET.connected = true; NET.msg = ''; cb && cb(); };
+  NET.ws.onerror = function(){ NET.err = 'السيرفر مش راد'; NET.msg = ''; };
+  NET.ws.onclose = function(){ NET.connected = false; NET.code = ''; NET.msg = ''; };
+  NET.ws.onmessage = function(ev){
+    let m = null;
+    try { m = JSON.parse(ev.data); } catch(e){ return; }
+    if(m.t === 'hello'){ NET.me = m.id; return; }
+    if(m.t === 'room'){
+      NET.code = m.code || NET.code; NET.players = m.players || []; NET.host = m.hostId || '';
+      NET.msg = ''; NET.err = ''; layoutHud(); return;
+    }
+    if(m.t === 'host'){ NET.host = NET.me; return; }
+    if(m.t === 'err'){ NET.err = m.msg || 'حصلت مشكلة'; NET.msg = ''; return; }
+    if(m.t === 'go'){
+      NET.startAt = m.startAt; NET.offset = Date.now() - (m.serverNow || Date.now());
+      NET.order = null; NET.pending = true; NET.err = '';
+      if(m.len) RACE.len = m.len;
+      return;
+    }
+    if(m.t === 'state'){ NET.players = m.players || []; netPlaceRemote(); return; }
+    if(m.t === 'finish'){ NET.order = m.order || null; return; }
+  };
+}
+function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:'رايان'}); }); }
+function netJoin(code){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'join', code:code, name:'رايان'}); }); }
+function netLeave(){ netSend({t:'leave'}); NET.code=''; NET.players=[]; NET.order=null; NET.pending=false; remoteCars.forEach(function(c){ c.group.visible=false; }); layoutHud(); }
+function netPlaceRemote(){
+  const others = NET.players.filter(function(p){ return p.id !== NET.me; }).slice(0, 5);
+  remoteCars.forEach(function(c, i){
+    const p = others[i];
+    if(!p || p.d === undefined){ c.group.visible = false; return; }
+    c.group.visible = true;
+    c.group.position.set(p.x || 0, 0, -(p.d || 0));
+    c.group.rotation.y = 0;
+  });
+}
+let lastNetSend = 0;
+function netTick(dt){
+  if(NET.pending && NET.startAt){
+    if(Date.now() - NET.offset >= NET.startAt){
+      NET.pending = false; NET.startAt = 0;
+      resetRace(); MENU = false; PANEL = 'home';
+    }
+  }
+  if(!ONLINE || MENU || PAUSED || RACE.done) return;
+  const now = performance.now();
+  if(now - lastNetSend > 100){
+    lastNetSend = now;
+    netSend({t:'pos', x: car.x, d: car.dist, s: car.speed});
+  }
+}
+function netFinish(){
+  if(!ONLINE || !NET.code) return;
+  netSend({t:'fin', d: car.dist, time: simTime});
+}
+
+function netLayout(){
+  const P = panelGeom(), S = P.S, pad = P.pad;
+  const items = [];
+  const w = P.innerW;
+  const h = Math.round(S*0.115);
+  const gap = Math.round(S*0.014);
+  let y = Math.round(H*0.34);
+  const mk = function(key, label, x, yy, ww, hh){ const b = {key:key, label:label, x:x, y:yy, w:ww, h:hh}; items.push(b); return b; };
+  const out = {P:P, items:items, code:null, players:[], startBtn:null, joinBtn:null, createBtn:null, backBtn:null, delBtn:null, okBtn:null, digits:[]};
+  if(PANEL === 'code'){
+    const digits = NET.keypad.split('');
+    const dw = Math.round(w*0.13), dg = Math.round(S*0.012);
+    const total = 6*dw + 5*dg;
+    for(let i=0;i<6;i++){
+      out.digits.push({x: P.px + (LANG==='ar' ? P.pad + (w-total)/2 + (5-i)*(dw+dg) : P.pad + (w-total)/2 + i*(dw+dg)),
+                       y: Math.round(H*0.26), w: dw, h: Math.round(S*0.10), ch: digits[i] || ''});
+    }
+    const bw = Math.round((w - 2*gap)/3), bh = Math.round(S*0.10);
+    const keys = ['1','2','3','4','5','6','7','8','9','del','0','ok'];
+    keys.forEach(function(k, i){
+      const col = i % 3, row = Math.floor(i/3);
+      const x = (LANG==='ar') ? P.px + P.pad + (2-col)*(bw+gap) : P.px + P.pad + col*(bw+gap);
+      const b = mk('key:' + k, k === 'del' ? '⌫' : (k === 'ok' ? 'ادخل' : k), x, Math.round(H*0.40) + row*(bh+gap), bw, bh);
+      if(k === 'del') out.delBtn = b;
+      if(k === 'ok') out.okBtn = b;
+    });
+    out.backBtn = mk('back', 'رجوع', P.px + P.pad, H - P.pad - Math.round(S*0.09), w, Math.round(S*0.09));
+    return out;
+  }
+  if(!NET.code){
+    out.createBtn = mk('net:create', 'اعمل غرفة', P.px + P.pad, y, w, h);
+    y += h + gap;
+    out.joinBtn = mk('net:join', 'ادخل بكود', P.px + P.pad, y, w, Math.round(S*0.095));
+    y += Math.round(S*0.095) + gap;
+  } else {
+    out.code = NET.code;
+    const halfW = Math.round((w - gap)/2);
+    if(NET.me === NET.host){
+      out.startBtn = mk('net:start', 'ابدأ السباق', P.px + P.pad, Math.round(H*0.66), w, h);
+    }
+    out.leaveBtn = mk('net:leave', 'اخرج من الغرفة', P.px + P.pad, Math.round(H*0.66) + (NET.me === NET.host ? h + gap : 0), w, Math.round(S*0.085));
+  }
+  out.backBtn = mk('back', 'رجوع', P.px + P.pad, H - P.pad - Math.round(S*0.085), w, Math.round(S*0.085));
+  return out;
+}
+
+function drawNet(){
+  const g = hctx, S = Math.min(W,H), M = L.net, P = M.P;
+  panelBg(P);
+  drawTitleBlock(P, S);
+  const cx = P.px + P.pw/2;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  if(PANEL === 'code'){
+    g.fillStyle = '#fff'; g.font = fk(900, S*0.05);
+    g.fillText('اكتب كود الغرفة', cx, H*0.16);
+    M.digits.forEach(function(d){
+      g.fillStyle = 'rgba(255,255,255,0.08)';
+      rr(g, d.x, d.y, d.w, d.h, S*0.02); g.fill();
+      g.strokeStyle = 'rgba(198,255,61,0.5)'; g.lineWidth = 1.6;
+      rr(g, d.x, d.y, d.w, d.h, S*0.02); g.stroke();
+      g.fillStyle = '#c6ff3d'; g.font = fk(900, S*0.055);
+      g.fillText(d.ch, d.x + d.w/2, d.y + d.h/2);
+    });
+    M.items.forEach(function(b){
+      if(b.key.indexOf('key:') !== 0) return;
+      const lime = b.key === 'key:ok';
+      g.fillStyle = lime ? 'rgba(198,255,61,0.95)' : 'rgba(255,255,255,0.08)';
+      rr(g, b.x, b.y, b.w, b.h, S*0.02); g.fill();
+      if(!lime){ g.strokeStyle = 'rgba(255,255,255,0.14)'; g.lineWidth = 1.3; rr(g, b.x, b.y, b.w, b.h, S*0.02); g.stroke(); }
+      g.fillStyle = lime ? '#08130a' : '#eef2ff';
+      g.font = fk(900, S*0.042);
+      g.fillText(t(b.label), b.x + b.w/2, b.y + b.h/2);
+    });
+    if(M.backBtn) bigButton(M.backBtn, S, 'dark');
+    return;
+  }
+  if(!NET.code){
+    g.fillStyle = '#fff'; g.font = fk(900, S*0.045);
+    g.fillText('العب أونلاين', cx, H*0.20);
+    g.fillStyle = 'rgba(200,212,235,0.75)'; g.font = fk(400, S*0.026);
+    g.fillText('صاحب الغرفة يعمل غرفة ويبعتلك الكود', cx, H*0.27);
+    if(M.createBtn) bigButton(M.createBtn, S, 'lime');
+    if(M.joinBtn) bigButton(M.joinBtn, S, 'dark');
+  } else {
+    g.fillStyle = 'rgba(198,255,61,0.9)'; g.font = fk(700, S*0.026);
+    g.fillText('كود الغرفة', cx, H*0.20);
+    g.fillStyle = '#fff'; g.font = fk(900, S*0.115);
+    g.fillText(M.code.split('').join(' '), cx, H*0.30);
+    g.fillStyle = 'rgba(200,212,235,0.8)'; g.font = fk(600, S*0.026);
+    const names = NET.players.map(function(p){ return (p.name || 'لاعب') + (p.id === NET.me ? ' (انت)' : '') + (p.id === NET.host ? ' ★' : ''); });
+    g.fillText(names.join('  ·  ') || 'مستني لاعبين', cx, H*0.42);
+    if(NET.me === NET.host){
+      g.fillStyle = 'rgba(200,212,235,0.65)'; g.font = fk(400, S*0.024);
+      g.fillText('لما الكل يدخل، اضغط ابدأ', cx, H*0.58);
+    } else {
+      g.fillStyle = 'rgba(200,212,235,0.65)'; g.font = fk(400, S*0.024);
+      g.fillText('مستني صاحب الغرفة يبدأ', cx, H*0.58);
+    }
+    if(M.startBtn) bigButton(M.startBtn, S, 'lime');
+    if(M.leaveBtn) bigButton(M.leaveBtn, S, 'red');
+  }
+  if(M.backBtn) bigButton(M.backBtn, S, 'dark');
+  if(NET.err || NET.msg){
+    g.fillStyle = NET.err ? '#ff9aa8' : 'rgba(200,212,235,0.8)';
+    g.font = fk(700, S*0.026);
+    g.textAlign = 'center';
+    g.fillText(NET.err || NET.msg, cx, H*0.90);
+  }
+}
+
+/* countdown before an online race */
+function drawCountdown(){
+  const g = hctx, S = Math.min(W,H);
+  const left = Math.max(0, NET.startAt - (Date.now() - NET.offset));
+  const n = Math.ceil(left/1000);
+  g.fillStyle = 'rgba(5,8,16,0.55)';
+  g.fillRect(0,0,W,H);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#c6ff3d';
+  g.font = fk(900, S*0.28);
+  g.fillText(String(Math.max(1, n)), W/2, H/2);
+  g.fillStyle = 'rgba(234,240,255,0.85)'; g.font = fk(700, S*0.035);
+  g.fillText('استعد', W/2, H/2 + S*0.22);
+}
+
+let fpsT0 = 0, fpsN = 0, hudTick = 0;
 function frame(now){
   const dt = Math.min(0.05, Math.max(0, (now - last)/1000)) || 0.016;
   last = now;
   if(!running) return;
   if(!DEMO) step(dt);
+  netTick(dt);
   render();
-  drawHud();
+  hudTick++;
+  if(!POST_OFF || (hudTick & 1) === 0) drawHud();
   audioUpdate();
   frames++;
+  if(!fpsT0){ fpsT0 = now; fpsN = 0; }
+  fpsN++;
+  if(now - fpsT0 >= 500){ FPS = Math.round(fpsN * 1000 / (now - fpsT0)); fpsT0 = now; fpsN = 0; }
   if(!ready && frames > 2){ ready = true; window.__ready = true; document.getElementById('boot').classList.add('hide'); }
   rafId = requestAnimationFrame(frame);
 }
@@ -2060,6 +2351,11 @@ window.__ui = function(){
           ctrl: ctrlMode, set: SET, err: window.__err,
           items: (L.menuItems || []).map(function(c){ return {key: c.key, x: c.x, y: c.y, w: c.w, h: c.h}; })};
 };
+window.__quality = function(q){ SET.quality = q; applyQuality(); return {q: SET.quality, dpr: DPR, post: !POST_OFF, fogFar: scene.fog.far, buildings: buildingMeshes.map(function(m){ return m.inst.count; })}; };
+window.__fps = function(){ return {fps: FPS, w: W, h: H, dpr: DPR}; };
+window.__net = function(){ return {pending: NET.pending, offset: NET.offset, code: NET.code, me: NET.me, host: NET.host, players: NET.players, err: NET.err, msg: NET.msg, order: NET.order, connected: NET.connected, startAt: NET.startAt, keypad: NET.keypad}; };
+window.__netCreate = netCreate;
+window.__netJoin = netJoin;
 window.__tap = function(x, y){ const k = hit(x, y); if(k) setKey(k, true); return k || null; };
 window.__dbg = function(){
   return {skyTop: sky.material.uniforms.cTop.value.getHexString(),
@@ -2131,6 +2427,7 @@ if(DEMO){
 }
 
 applyTheme(qs.get('theme') || 'night');
+applyQuality();
 if(DEMO) MENU = false;
 if(qs.get('cam')) camMode = qs.get('cam');
 if(qs.get('ctrl')) ctrlMode = qs.get('ctrl');
