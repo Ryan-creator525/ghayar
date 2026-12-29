@@ -1433,8 +1433,8 @@ function hit(px, py){
     const all = [];
     M.carCards.forEach(function(c){ all.push(c); });
     M.cols.forEach(function(col){ col.forEach(function(c){ all.push(c); }); });
-    M.times.forEach(function(c){ all.push(c); });
-    M.mode.forEach(function(c){ all.push(c); });
+    if(M.times) M.times.forEach(function(c){ all.push(c); });
+    if(M.mode) M.mode.forEach(function(c){ all.push(c); });
     all.push(M.start);
     all.push(M.exit);
     for(const c of all){
