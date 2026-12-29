@@ -16,7 +16,9 @@
 ## اللي جوه الريبو
 
 - `index.html` — اللعبة كلها: الشاشة الرئيسية، الجرافيك، الفيزيك، وكل الكود.
-- `fonts.css` و `fonts/` — خط Noto Kufi Arabic محلي، عشان اللعبة تشتغل من غير نت.
+- `three.module.js` و `GLTFLoader.js` و `BufferGeometryUtils.js` — مكتبة three.js اللي اللعبة مبنية عليها، نسخة محلية عشان اللعبة تشتغل من غير نت.
+- `models/` — موديلات العربيات الأربعة (GLB).
+- `fonts.css` و `fonts/` — خط Noto Kufi Arabic محلي.
 
 ## حالة اللعبة
 
