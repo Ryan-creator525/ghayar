@@ -909,6 +909,13 @@ function step(dt){
   car.braking = input.brake ? 1 : Math.max(0, car.braking - dt*4);
   if(car.speed > RACE.maxSpeed) RACE.maxSpeed = car.speed;
 
+  /* the wheel follows the thumb with a little weight and turns itself back to
+     centre when it is let go, so the car never snaps */
+  if(ctrlMode === 'wheel'){
+    const rate = (wheelTarget === 0) ? 7.5 : 13;
+    input.axis += (wheelTarget - (input.axis || 0)) * Math.min(1, dt*rate);
+    if(Math.abs(input.axis) < 0.002 && wheelTarget === 0) input.axis = 0;
+  }
   let steerSrc = (input.left ? 1 : 0) - (input.right ? 1 : 0) + (input.axis || 0);
   if(ctrlMode === 'tilt') steerSrc = tiltX;
   const steerIn = Math.max(-1, Math.min(1, steerSrc));
@@ -1315,17 +1322,29 @@ function layoutHud(){
   const pedY = H - pad - bh;
   const sigY = pedY - sigS - vgap;
   const arrowY = sigY - bh - vgap;
+  /* with button steering the whole cluster sits on the right hand side; with
+     the wheel it stays on the left, so the wheel keeps the right corner */
+  const RIGHT_CTRL = (ctrlMode === 'buttons' || ctrlMode === 'tilt');
+  const gwd = Math.round(bw*1.3), bwd = Math.round(bw*1.35), gp = Math.round(S*0.018);
+  const sigGap = Math.round(S*0.014);
+  const mirror = function(r){ return {x: W - r.x - r.w, y: r.y, w: r.w, h: r.h}; };
+  const gasL   = {x: pad, y: pedY, w: gwd, h: bh};
+  const brakeL = {x: pad + gwd + gp, y: pedY, w: bwd, h: bh};
+  const slL    = {x: pad, y: arrowY, w: bw, h: bh};
+  const srL    = {x: pad + bw + gap, y: arrowY, w: bw, h: bh};
+  const sigLl  = {x: pad, y: sigY, w: sigS, h: sigS};
+  const sigRl  = {x: pad + sigS + sigGap, y: sigY, w: sigS, h: sigS};
   L = {
     S, pad,
     speed:  {x: pad, y: pad*0.55, w: S*0.36, h: S*0.24},
     rpm:    {x: pad + S*0.012, y: pad*0.55 + S*0.205, w: S*0.28, h: S*0.024},
     mission:{x: W - pad - S*0.40, y: pad*0.7, w: S*0.40, h: S*0.175},
-    sr:     {x: pad + bw + gap, y: arrowY, w: bw, h: bh},
-    sl:     {x: pad, y: arrowY, w: bw, h: bh},
-    brake:  {x: pad + Math.round(S*0.008), y: pedY, w: bw*1.35, h: bh},
-    sigL:   {x: pad, y: sigY, w: sigS, h: sigS},
-    sigR:   {x: pad + sigS + Math.round(S*0.014), y: sigY, w: sigS, h: sigS},
-    gas:    {x: W - pad - wheelR*2.3 - gap - bw*1.3, y: pedY, w: bw*1.3, h: bh},
+    sr:     RIGHT_CTRL ? mirror(srL) : srL,
+    sl:     RIGHT_CTRL ? mirror(slL) : slL,
+    brake:  RIGHT_CTRL ? mirror(brakeL) : brakeL,
+    sigL:   RIGHT_CTRL ? mirror(sigLl) : sigLl,
+    sigR:   RIGHT_CTRL ? mirror(sigRl) : sigRl,
+    gas:    RIGHT_CTRL ? mirror(gasL) : gasL,
     wheel:  {cx: W - pad*0.8 - wheelR*1.12, cy: H - pad*0.8 - wheelR*1.12, r: wheelR},
     counter:{x: W*0.5 - S*0.20, y: H - pad - S*0.095, w: S*0.40, h: S*0.095},
     themes: (function(){
@@ -1336,10 +1355,9 @@ function layoutHud(){
       return keys.map(function(k,i){ return {key:k, x: x0 + i*(tw+g2), y: pad*0.7, w: tw, h: th}; });
     })()
   };
-  if(LEFT_PEDALS){
-    const gwd = Math.round(bw*1.3), bwd = Math.round(bw*1.35), gp = Math.round(S*0.018);
-    L.gas   = {x: pad, y: pedY, w: gwd, h: bh};
-    L.brake = {x: pad + gwd + gp, y: pedY, w: bwd, h: bh};
+  if(!RIGHT_CTRL && !LEFT_PEDALS){
+    L.gas   = {x: W - pad - wheelR*2.3 - gap - bw*1.3, y: pedY, w: gwd, h: bh};
+    L.brake = {x: pad + Math.round(S*0.008), y: pedY, w: bwd, h: bh};
   }
   L.menu = menuLayout();
   L.home = homeLayout();
@@ -2248,6 +2266,7 @@ function render(){
 const activePointers = new Map();
 const heldKeys = new Set();
 const wheelStart = {x:0, y:0};
+let wheelTarget = 0;        // where the thumb has turned the wheel to; input.axis eases toward it
 function hit(px, py){
   px -= SAFE.l; py -= SAFE.t;
   if(MENU && L.menuItems){
@@ -2274,7 +2293,7 @@ function hit(px, py){
       if(px >= t.x && px <= t.x + t.w && py >= t.y && py <= t.y + t.h) return 'theme:' + t.key;
     }
   }
-  if(L.wheel && Math.hypot(px - L.wheel.cx, py - L.wheel.cy) < L.wheel.r*1.05) return 'wheel';
+  if(ctrlMode === 'wheel' && L.wheel && Math.hypot(px - L.wheel.cx, py - L.wheel.cy) < L.wheel.r*1.05) return 'wheel';
   for(const kk of ['sigL', 'sigR']){
     const rb = L[kk];
     if(rb && px >= rb.x && px <= rb.x + rb.w && py >= rb.y && py <= rb.y + rb.h) return kk === 'sigL' ? 'sig:l' : 'sig:r';
@@ -2286,7 +2305,7 @@ function hit(px, py){
   return null;
 }
 function setKey(k, on){
-  if(k === 'wheel'){ if(!on) input.axis = 0; return; }
+  if(k === 'wheel'){ if(!on) wheelTarget = 0; return; }
   if(k === 'gas' || k === 'brake' || k === 'sl' || k === 'sr'){ syncInputs(); return; }
   if(!on) return;
   if(k === 'sig:l'){ SIG = (SIG === 1 ? 0 : 1); return; }
@@ -2294,7 +2313,7 @@ function setKey(k, on){
   if(k.indexOf('theme:') === 0){ applyTheme(k.slice(6)); return; }
   if(k.indexOf('car:') === 0){ setCar(parseInt(k.slice(4), 10)); return; }
   if(k.indexOf('cam:') === 0){ camMode = k.slice(4); return; }
-  if(k.indexOf('ctrl:') === 0){ ctrlMode = k.slice(5); requestTilt(); return; }
+  if(k.indexOf('ctrl:') === 0){ ctrlMode = k.slice(5); requestTilt(); layoutHud(); return; }
   if(k === 'mode:offline'){ ONLINE = false; return; }
   if(k === 'mode:online'){ ONLINE = true; return; }
   if(k === 'start'){ if(ONLINE){ PANEL = 'net'; layoutHud(); return; } resetRace(); MENU = false; PANEL = 'home'; return; }
@@ -2328,7 +2347,7 @@ function setKey(k, on){
   if(k === 'resume'){ PAUSED = false; return; }
   if(k === 'again'){ resetRace(); return; }
   if(k === 'exit'){ exitGame(); return; }
-  if(k === 'wheel'){ if(!on) input.axis = 0; return; }
+  if(k === 'wheel'){ if(!on) wheelTarget = 0; return; }
 }
 
 /* the pedal/arrow state is always recomputed from what is actually held,
@@ -2348,7 +2367,7 @@ function syncInputs(){
 function clearInputs(){
   activePointers.clear();
   heldKeys.clear();
-  input.gas = 0; input.brake = 0; input.left = 0; input.right = 0; input.axis = 0;
+  input.gas = 0; input.brake = 0; input.left = 0; input.right = 0; input.axis = 0; wheelTarget = 0;
 }
 window.addEventListener('blur', clearInputs);
 document.addEventListener('visibilitychange', function(){ if(document.hidden) clearInputs(); });
@@ -2359,7 +2378,7 @@ canvas.addEventListener('pointerdown', e => {
   try { canvas.setPointerCapture(e.pointerId); } catch(err) {}
   audioInit();
   const k = hit(e.clientX, e.clientY);
-  if(k){ activePointers.set(e.pointerId, k); if(k === 'wheel'){ wheelStart.x = e.clientX; wheelStart.y = e.clientY; input.axis = 0; } setKey(k, true); }
+  if(k){ activePointers.set(e.pointerId, k); if(k === 'wheel'){ wheelStart.x = e.clientX; wheelStart.y = e.clientY; wheelTarget = input.axis || 0; } setKey(k, true); }
   syncInputs();
   e.preventDefault();
 });
@@ -2367,7 +2386,7 @@ canvas.addEventListener('pointermove', e => {
   if(!activePointers.has(e.pointerId)) return;
   if(activePointers.get(e.pointerId) === 'wheel'){
     const dx = e.clientX - wheelStart.x;
-    input.axis = Math.max(-1, Math.min(1, -dx / (L.wheel.r * 1.6)));
+    wheelTarget = Math.max(-1, Math.min(1, -dx / (L.wheel.r * 1.6)));
     return;
   }
   const prev = activePointers.get(e.pointerId);
@@ -2384,6 +2403,7 @@ function releasePointer(e){
   if(k){
     setKey(k, false);
     activePointers.delete(e.pointerId);
+    if(k === 'wheel') wheelTarget = 0;
   }
   syncInputs();
 }
