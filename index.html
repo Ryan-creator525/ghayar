@@ -810,8 +810,8 @@ let FPS = 0;
 const MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 const QP = {
   fast: {dpr:1.0,  scale:0.42, post:false, fogFar:250, fogNear:60,  buildA:12, buildB:12, buildC:10, props:true,  trees:false, shops:false, signs:false, stars:false, refl:false, speedLines:false, cars:1},
-  bal:  {dpr:1.25, scale:1.0,  post:true,  fogFar:600, fogNear:170, buildA:34, buildB:34, buildC:30, props:true,  trees:true,  shops:true,  signs:true,  stars:true,  refl:true,  speedLines:true,  cars:4},
-  high: {dpr:1.75, scale:1.0,  post:true,  fogFar:900, fogNear:230, buildA:44, buildB:44, buildC:40, props:true,  trees:true,  shops:true,  signs:true,  stars:true,  refl:true,  speedLines:true,  cars:4}
+  bal:  {dpr:1.15, scale:1.0,  post:true,  fogFar:600, fogNear:170, buildA:34, buildB:34, buildC:30, props:true,  trees:true,  shops:true,  signs:true,  stars:true,  refl:true,  speedLines:true,  cars:4},
+  high: {dpr:1.5,  scale:1.0,  post:true,  fogFar:900, fogNear:230, buildA:44, buildB:44, buildC:40, props:true,  trees:true,  shops:true,  signs:true,  stars:true,  refl:true,  speedLines:true,  cars:4}
 };
 function qp(){ return QP[SET.quality] || QP.fast; }
 let ONLINE = false;
@@ -1205,24 +1205,53 @@ function pass(mat, target){
 
 /* ------------------------------------------------------------------ sizing */
 let W = 1, H = 1, L = null;
+let HW = 1, HH = 1;                       // HUD box, inside the phone's safe area
+let HDPR = 1;                             // the HUD keeps its own, sharper scale
+const SAFE = {t:0, r:0, b:0, l:0};
+function measureSafe(){
+  let d = document.getElementById('safeProbe');
+  if(!d){
+    d = document.createElement('div');
+    d.id = 'safeProbe';
+    d.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+    document.body.appendChild(d);
+  }
+  const cs = getComputedStyle(d);
+  SAFE.t = parseFloat(cs.paddingTop) || 0;
+  SAFE.r = parseFloat(cs.paddingRight) || 0;
+  SAFE.b = parseFloat(cs.paddingBottom) || 0;
+  SAFE.l = parseFloat(cs.paddingLeft) || 0;
+  /* a phone's status bar can sit on top of the page with no reported inset */
+  if(MOBILE){
+    SAFE.t = Math.max(SAFE.t, 24);
+    SAFE.b = Math.max(SAFE.b, 10);
+  }
+}
 function resize(){
   W = Math.max(2, window.innerWidth);
   H = Math.max(2, window.innerHeight);
+  measureSafe();
+  HW = Math.max(2, W - SAFE.l - SAFE.r);
+  HH = Math.max(2, H - SAFE.t - SAFE.b);
   renderer.setPixelRatio(DPR);
   renderer.setSize(W, H, false);
   cam.aspect = W/H;
   cam.updateProjectionMatrix();
-  hud.width = Math.round(W*DPR);
-  hud.height = Math.round(H*DPR);
+  HDPR = Math.max(DPR, Math.min(window.devicePixelRatio || 1, 1.75));
+  hud.width = Math.round(W*HDPR);
+  hud.height = Math.round(H*HDPR);
   hud.style.width = W + 'px';
   hud.style.height = H + 'px';
 
   const dw = Math.max(2, Math.floor(W*DPR)), dh = Math.max(2, Math.floor(H*DPR));
-  if(rtScene){ rtScene.dispose(); rtA.dispose(); rtB.dispose(); }
-  rtScene = new THREE.WebGLRenderTarget(dw, dh, {type:THREE.HalfFloatType, samples:2});
-  rtA = new THREE.WebGLRenderTarget(Math.max(2, dw>>1), Math.max(2, dh>>1), {type:THREE.HalfFloatType});
-  rtB = new THREE.WebGLRenderTarget(Math.max(2, dw>>1), Math.max(2, dh>>1), {type:THREE.HalfFloatType});
-  blurMat.uniforms.texel.value.set(1/Math.max(2, dw>>1), 1/Math.max(2, dh>>1));
+  if(rtScene){ rtScene.dispose(); rtA.dispose(); rtB.dispose(); rtScene = rtA = rtB = null; }
+  if(!POST_OFF){
+    rtScene = new THREE.WebGLRenderTarget(dw, dh, {type:THREE.HalfFloatType, samples:2});
+    rtA = new THREE.WebGLRenderTarget(Math.max(2, dw>>1), Math.max(2, dh>>1), {type:THREE.HalfFloatType});
+    rtB = new THREE.WebGLRenderTarget(Math.max(2, dw>>1), Math.max(2, dh>>1), {type:THREE.HalfFloatType});
+    blurMat.uniforms.texel.value.set(1/Math.max(2, dw>>1), 1/Math.max(2, dh>>1));
+  }
   layoutHud();
 }
 
@@ -1275,22 +1304,28 @@ function applyTheme(name){
 
 /* ------------------------------------------------------------------ HUD layout */
 function layoutHud(){
+  const _w0 = W, _h0 = H; W = HW; H = HH;
   const S = Math.min(W, H);
   const pad = Math.round(S*0.045);
-  const bw = Math.round(S*0.135), bh = Math.round(S*0.135);
-  const gap = Math.round(S*0.026);
+  const bw = Math.max(48, Math.round(S*0.155)), bh = bw;
+  const gap = Math.round(S*0.022);
   const wheelR = Math.round(S*0.162);
+  const sigS = Math.max(32, Math.round(S*0.092));
+  const vgap = Math.round(S*0.022);
+  const pedY = H - pad - bh;
+  const sigY = pedY - sigS - vgap;
+  const arrowY = sigY - bh - vgap;
   L = {
     S, pad,
     speed:  {x: pad, y: pad*0.55, w: S*0.36, h: S*0.24},
     rpm:    {x: pad + S*0.012, y: pad*0.55 + S*0.205, w: S*0.28, h: S*0.024},
     mission:{x: W - pad - S*0.40, y: pad*0.7, w: S*0.40, h: S*0.175},
-    sr:     {x: pad + bw + gap, y: H - pad - bh*2 - gap, w: bw, h: bh},
-    sl:     {x: pad, y: H - pad - bh*2 - gap, w: bw, h: bh},
-    brake:  {x: pad + Math.round(S*0.008), y: H - pad - bh, w: bw*1.35, h: bh},
-    sigL:   {x: pad + Math.round(S*0.012), y: H - pad - bh - Math.round(S*0.088) - gap, w: Math.round(S*0.088), h: Math.round(S*0.088)},
-    sigR:   {x: pad + Math.round(S*0.012) + Math.round(S*0.088) + Math.round(S*0.014), y: H - pad - bh - Math.round(S*0.088) - gap, w: Math.round(S*0.088), h: Math.round(S*0.088)},
-    gas:    {x: W - pad - wheelR*2.3 - gap - bw*1.3, y: H - pad - bh, w: bw*1.3, h: bh},
+    sr:     {x: pad + bw + gap, y: arrowY, w: bw, h: bh},
+    sl:     {x: pad, y: arrowY, w: bw, h: bh},
+    brake:  {x: pad + Math.round(S*0.008), y: pedY, w: bw*1.35, h: bh},
+    sigL:   {x: pad, y: sigY, w: sigS, h: sigS},
+    sigR:   {x: pad + sigS + Math.round(S*0.014), y: sigY, w: sigS, h: sigS},
+    gas:    {x: W - pad - wheelR*2.3 - gap - bw*1.3, y: pedY, w: bw*1.3, h: bh},
     wheel:  {cx: W - pad*0.8 - wheelR*1.12, cy: H - pad*0.8 - wheelR*1.12, r: wheelR},
     counter:{x: W*0.5 - S*0.20, y: H - pad - S*0.095, w: S*0.40, h: S*0.095},
     themes: (function(){
@@ -1302,11 +1337,9 @@ function layoutHud(){
     })()
   };
   if(LEFT_PEDALS){
-    const bwd = Math.round(bw*1.35), gwd = Math.round(bw*1.3), gp = Math.round(S*0.018);
-    L.gas   = {x: pad, y: H - pad - bh, w: gwd, h: bh};
-    L.brake = {x: pad + gwd + gp, y: H - pad - bh, w: bwd, h: bh};
-    L.sigL  = {x: pad, y: H - pad - bh - Math.round(S*0.088) - gap, w: Math.round(S*0.088), h: Math.round(S*0.088)};
-    L.sigR  = {x: pad + Math.round(S*0.088) + Math.round(S*0.014), y: H - pad - bh - Math.round(S*0.088) - gap, w: Math.round(S*0.088), h: Math.round(S*0.088)};
+    const gwd = Math.round(bw*1.3), bwd = Math.round(bw*1.35), gp = Math.round(S*0.018);
+    L.gas   = {x: pad, y: pedY, w: gwd, h: bh};
+    L.brake = {x: pad + gwd + gp, y: pedY, w: bwd, h: bh};
   }
   L.menu = menuLayout();
   L.home = homeLayout();
@@ -1316,6 +1349,7 @@ function layoutHud(){
     : (PANEL === 'settings') ? L.settings.items
     : (PANEL === 'net' || PANEL === 'code') ? L.net.items
     : L.menu.items;
+  W = _w0; H = _h0;
 }
 
 /* ------------------------------------------------------------------ car choice + tilt */
@@ -1350,10 +1384,15 @@ function applyQuality(){
   const P = qp();
   POST_OFF = !P.post;
   DPR = (SET.quality === 'fast')
-    ? Math.max(0.55, Math.min(1.05, AUTO))
+    ? Math.max(0.62, Math.min(1.05, AUTO))
     : Math.min(window.devicePixelRatio || 1, P.dpr) * (P.scale || 1);
   renderer.setPixelRatio(DPR);
   qualityBloom = P.post ? 1 : 0;
+  /* the fast profile drops the decorative point lights: they cost the most
+     per pixel on a weak phone GPU and the lamp glow is painted anyway */
+  const cheap = (SET.quality === 'fast');
+  if(typeof rim !== 'undefined' && rim) rim.visible = !cheap;
+  if(typeof lampLights !== 'undefined') for(const _l of lampLights) _l.visible = !cheap;
   if(scene.userData.stars) scene.userData.stars.visible = P.stars && THEME !== 'day';
   if(typeof trees !== 'undefined') for(const tr of trees){ tr.trunkInst.visible = P.trees; tr.canopyInst.visible = P.trees; }
   if(typeof shops !== 'undefined') for(const sh of shops) sh.inst.visible = P.shops;
@@ -1723,8 +1762,9 @@ function rr(ctx, x, y, w, h, r){
 
 function drawHud(){
   const g = hctx;
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  g.clearRect(0, 0, W, H);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, hud.width, hud.height);
+  g.setTransform(HDPR, 0, 0, HDPR, Math.round(SAFE.l*HDPR), Math.round(SAFE.t*HDPR));
   if(NOHUD) return;
 
   if(H > W*1.05){
@@ -1939,7 +1979,7 @@ function drawHud(){
   }
 
   /* steering buttons (only in buttons mode) */
-  if(ctrlMode === 'buttons' && SET.arrows) for(const [key, label] of [['sr', '▶'], ['sl', '◀']]){
+  if(ctrlMode === 'buttons') for(const [key, label] of [['sr', '▶'], ['sl', '◀']]){
     const r = L[key];
     const on = input[key === 'sr' ? 'right' : 'left'];
     g.fillStyle = on ? 'rgba(198,255,61,0.85)' : 'rgba(10,16,26,0.66)';
@@ -2209,6 +2249,7 @@ const activePointers = new Map();
 const heldKeys = new Set();
 const wheelStart = {x:0, y:0};
 function hit(px, py){
+  px -= SAFE.l; py -= SAFE.t;
   if(MENU && L.menuItems){
     for(const c of L.menuItems){
       if(px >= c.x && px <= c.x + c.w && py >= c.y && py <= c.y + c.h) return c.key;
@@ -2238,7 +2279,7 @@ function hit(px, py){
     const rb = L[kk];
     if(rb && px >= rb.x && px <= rb.x + rb.w && py >= rb.y && py <= rb.y + rb.h) return kk === 'sigL' ? 'sig:l' : 'sig:r';
   }
-  for(const k of (SET.arrows ? ['gas', 'brake', 'sl', 'sr'] : ['gas', 'brake'])){
+  for(const k of ((SET.arrows || ctrlMode === 'buttons') ? ['gas', 'brake', 'sl', 'sr'] : ['gas', 'brake'])){
     const r = L[k];
     if(r && px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h) return k;
   }
@@ -2547,7 +2588,7 @@ function updatePosts(){
 }
 
 /* ------------------------------------------------------------------ online rooms */
-const NET_URL = qs.get('srv') || 'wss://dos-race.deno.dev';
+const NET_URL = qs.get('srv') || 'wss://dos-rooms.ghayar-rooms.workers.dev';
 const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false};
 const remoteCars = [];
 for(let i=0;i<5;i++){
@@ -2752,7 +2793,11 @@ function frame(now){
   updatePlate(dt);
   render();
   hudTick++;
-  if(!POST_OFF || (hudTick & 1) === 0) drawHud();
+  if(!POST_OFF || (hudTick & 1) === 0){
+    const _w = W, _h = H; W = HW; H = HH;
+    drawHud();
+    W = _w; H = _h;
+  }
   audioUpdate();
   frames++;
   if(!fpsT0){ fpsT0 = now; fpsN = 0; }
@@ -2778,6 +2823,8 @@ window.__ui = function(){
 };
 window.__quality = function(q){ SET.quality = q; applyQuality(); return {q: SET.quality, dpr: DPR, post: !POST_OFF, fogFar: scene.fog.far, buildings: buildingMeshes.map(function(m){ return m.inst.count; })}; };
 window.__fps = function(){ return {fps: FPS, w: W, h: H, dpr: DPR}; };
+window.__hud = function(){ return {W:W, H:H, HW:HW, HH:HH, safe:SAFE, dpr:DPR, hdpr:HDPR, mobile:MOBILE, q:SET.quality}; };
+window.__scale = function(v){ AUTO = Math.max(0.3, Math.min(1.1, v)); applyQuality(); return DPR; };
 window.__net = function(){ return {pending: NET.pending, offset: NET.offset, code: NET.code, me: NET.me, host: NET.host, players: NET.players, err: NET.err, msg: NET.msg, order: NET.order, connected: NET.connected, startAt: NET.startAt, keypad: NET.keypad}; };
 window.__netCreate = netCreate;
 window.__netJoin = netJoin;
