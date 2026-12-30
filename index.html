@@ -1334,16 +1334,21 @@ function layoutHud(){
   const srL    = {x: pad + bw + gap, y: arrowY, w: bw, h: bh};
   const sigLl  = {x: pad, y: sigY, w: sigS, h: sigS};
   const sigRl  = {x: pad + sigS + sigGap, y: sigY, w: sigS, h: sigS};
+  /* on the right hand side the arrows keep their natural order: ◀ then ▶ */
+  const slR    = {x: W - pad - 2*bw - gap, y: arrowY, w: bw, h: bh};
+  const srR    = {x: W - pad - bw, y: arrowY, w: bw, h: bh};
+  const sigLR  = {x: W - pad - 2*sigS - sigGap, y: sigY, w: sigS, h: sigS};
+  const sigRR  = {x: W - pad - sigS, y: sigY, w: sigS, h: sigS};
   L = {
     S, pad,
     speed:  {x: pad, y: pad*0.55, w: S*0.36, h: S*0.24},
     rpm:    {x: pad + S*0.012, y: pad*0.55 + S*0.205, w: S*0.28, h: S*0.024},
     mission:{x: W - pad - S*0.40, y: pad*0.7, w: S*0.40, h: S*0.175},
-    sr:     RIGHT_CTRL ? mirror(srL) : srL,
-    sl:     RIGHT_CTRL ? mirror(slL) : slL,
+    sr:     RIGHT_CTRL ? srR : srL,
+    sl:     RIGHT_CTRL ? slR : slL,
     brake:  RIGHT_CTRL ? mirror(brakeL) : brakeL,
-    sigL:   RIGHT_CTRL ? mirror(sigLl) : sigLl,
-    sigR:   RIGHT_CTRL ? mirror(sigRl) : sigRl,
+    sigL:   RIGHT_CTRL ? sigLR : sigLl,
+    sigR:   RIGHT_CTRL ? sigRR : sigRl,
     gas:    RIGHT_CTRL ? mirror(gasL) : gasL,
     wheel:  {cx: W - pad*0.8 - wheelR*1.12, cy: H - pad*0.8 - wheelR*1.12, r: wheelR},
     counter:{x: W*0.5 - S*0.20, y: H - pad - S*0.095, w: S*0.40, h: S*0.095},
@@ -1451,7 +1456,7 @@ const EN = {
   'ليل':'Night','مسائي':'Evening','نهار':'Day',
   'دركسيون':'Wheel','زراير':'Buttons','ميل الموبايل':'Tilt',
   'ورا العربية':'Chase','قدام العربية':'Hood','كاميرا بتتحرك':'Cinematic',
-  'مع البوت':'Bots','أونلاين':'Online','اوت لاين':'Offline',
+  'مع البوت':'Bots','أونلاين':'Online','اوت لاين':'Offline','نزّل التطبيق':'Get the app',
   'ابدأ':'START','خروج':'EXIT','الخيارات':'OPTIONS','إعدادات':'SETTINGS','رجوع':'BACK',
   'سباق شوارع القاهرة':'Cairo street race',
   'الصوت':'Sound','مفتوح':'On','مقفول':'Off','مستوى الصوت':'Volume',
@@ -1604,10 +1609,14 @@ function homeLayout(){
   const modeW = P.innerW - langW - gap;
   const mode = {key:'mode', label: ONLINE ? 'أونلاين' : 'مع البوت',
                 x:(LANG==='ar') ? P.px + pad : P.px + pad + langW + gap, y: rowY, w: modeW, h: lang.h};
-  const exit = {key:'exit', label:'خروج', x:(LANG==='ar') ? P.px + pad + P.innerW - Math.round(P.innerW*0.24) : P.px + pad,
-                y: rowY + lang.h + gap, w: Math.round(P.innerW*0.24), h: Math.round(S*0.062)};
-  return {P:P, icon:icon, textX:textX, start:start, opt:opt, set:set, lang:lang, mode:mode, exit:exit,
-          items:[start, opt, set, lang, mode, exit]};
+  const exitW = Math.round(P.innerW*0.24);
+  const exit = {key:'exit', label:'خروج', x:(LANG==='ar') ? P.px + pad + P.innerW - exitW : P.px + pad,
+                y: rowY + lang.h + gap, w: exitW, h: Math.round(S*0.072)};
+  const dlW = P.innerW - exitW - gap;
+  const dl = {key:'download', label:'نزّل التطبيق', x:(LANG==='ar') ? P.px + pad : P.px + pad + exitW + gap,
+              y: exit.y, w: dlW, h: exit.h};
+  return {P:P, icon:icon, textX:textX, start:start, opt:opt, set:set, lang:lang, mode:mode, exit:exit, dl:dl,
+          items:[start, opt, set, lang, mode, dl, exit]};
 }
 
 /* ------------------------------------------------------------------ panel drawing */
@@ -1731,6 +1740,7 @@ function drawHome(){
   bigButton(M.set, S, 'dark');
   bigButton(M.lang, S, 'dark');
   chipDraw({key:'mode:offline', label: M.mode.label, x: M.mode.x, y: M.mode.y, w: M.mode.w, h: M.mode.h}, false, S);
+  bigButton(M.dl, S, 'lime');
   bigButton(M.exit, S, 'red');
 }
 
@@ -2321,6 +2331,18 @@ function setKey(k, on){
   if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); return; }
   if(k === 'net:start'){ netSend({t:'start'}); return; }
   if(k === 'net:leave'){ netLeave(); PANEL = 'home'; layoutHud(); return; }
+  if(k === 'download'){
+    try {
+      const a = document.createElement('a');
+      a.href = 'dos.apk';
+      a.download = 'dos.apk';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch(e){}
+    return;
+  }
   if(k.indexOf('key:') === 0){
     const v = k.slice(4);
     if(v === 'del'){ NET.keypad = NET.keypad.slice(0, -1); }
