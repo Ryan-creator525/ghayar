@@ -553,6 +553,239 @@ const tower = new THREE.Group();
 tower.position.set(-64, 0, -420);
 scene.add(tower);
 
+/* ------------------------------------------------------------------ maps */
+const MAPS = [
+  {id:0, name:'المدينة', en:'City'},
+  {id:1, name:'الصحراء', en:'Desert'}
+];
+let MAP = 0;
+
+const sandTex = tex(512, 512, g => {
+  g.fillStyle = '#c9a878'; g.fillRect(0, 0, 512, 512);
+  for(let i=0; i<11000; i++){
+    const v = Math.random();
+    g.fillStyle = 'rgba(' + Math.round(196 + v*46) + ',' + Math.round(164 + v*44) + ',' + Math.round(118 + v*44) + ',0.55)';
+    g.fillRect(Math.random()*512, Math.random()*512, 1 + Math.random()*2.4, 1 + Math.random()*2.4);
+  }
+  for(let i=0; i<44; i++){
+    const y0 = Math.random()*512;
+    g.strokeStyle = 'rgba(255,242,214,0.055)'; g.lineWidth = 2 + Math.random()*3;
+    g.beginPath();
+    for(let x=0; x<=512; x+=10){
+      const yy = y0 + Math.sin(x*0.021 + i)*4;
+      if(x === 0) g.moveTo(x, yy); else g.lineTo(x, yy);
+    }
+    g.stroke();
+  }
+}, [64, 64]);
+
+const duneMat = new THREE.MeshStandardMaterial({color:0xd9bd8c, roughness:1, metalness:0, flatShading:true, envMapIntensity:0.18});
+const rockMat = new THREE.MeshStandardMaterial({color:0xa98d68, roughness:0.95, metalness:0.05, flatShading:true, envMapIntensity:0.2});
+const palmTrunkMat = new THREE.MeshStandardMaterial({color:0x6b5334, roughness:0.95, metalness:0.02});
+const palmCrownMat = new THREE.MeshStandardMaterial({color:0x3a5a28, roughness:0.9, metalness:0.02, flatShading:true, envMapIntensity:0.2, side:THREE.DoubleSide});
+const postMat = new THREE.MeshStandardMaterial({color:0xe8e4d8, roughness:0.7, metalness:0.1});
+const postTopMat = new THREE.MeshStandardMaterial({color:0xff7a2a, emissive:0xff5a12, emissiveIntensity:1.2, roughness:0.6});
+const mesaMat = new THREE.MeshStandardMaterial({color:0xb99a70, roughness:1, metalness:0, flatShading:true, envMapIntensity:0.15});
+
+const desertShoulders = [];
+const desertShoulderMat = new THREE.MeshStandardMaterial({color:0x8d7752, roughness:1, metalness:0});
+{
+  const g = new THREE.BoxGeometry(1.9, 0.06, ROAD_LEN);
+  for(const sx of [-1, 1]){
+    const m = new THREE.Mesh(g, desertShoulderMat);
+    m.position.set(sx*(ROAD_W/2 + 0.95), 0.02, 0);
+    scene.add(m); desertShoulders.push(m);
+  }
+}
+/* a palm crown built from drooping fronds: one geometry, so it can be instanced */
+function palmFrondGeometry(){
+  const pos = [];
+  const rings = [{r0:0.55, R:2.35, drop:0.95, y:0.02, n:9, off:0}, {r0:0.4, R:1.7, drop:0.45, y:0.34, n:7, off:0.35}];
+  for(const ring of rings){
+    for(let i=0; i<ring.n; i++){
+      const a = (i/ring.n)*Math.PI*2 + ring.off;
+      const d = 0.30;
+      const cx = Math.cos(a), cz = Math.sin(a);
+      const lx = Math.cos(a - d), lz = Math.sin(a - d);
+      const rx = Math.cos(a + d), rz = Math.sin(a + d);
+      const C = [0, ring.y + 0.10, 0];
+      const L = [lx*ring.r0, ring.y + 0.16, lz*ring.r0];
+      const R = [rx*ring.r0, ring.y + 0.16, rz*ring.r0];
+      const T = [cx*ring.R, ring.y - ring.drop, cz*ring.R];
+      pos.push(...C, ...L, ...T, ...C, ...T, ...R);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+const dunes = [], rocks = [], palms = [], posts = [], mesas = [];
+let duneInst = null, rockInst = null, palmTrunkInst = null, palmCrownInst = null, postInst = null, postTopInst = null, mesaInst = null;
+{
+  const mkInst = function(geo, mat, n){
+    const m = new THREE.InstancedMesh(geo, mat, n);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled = false;
+    scene.add(m);
+    return m;
+  };
+  duneInst = mkInst(new THREE.SphereGeometry(1, 12, 8), duneMat, 66);
+  rockInst = mkInst(new THREE.IcosahedronGeometry(1, 0), rockMat, 46);
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.3, 5.0, 6); trunkGeo.translate(0, 2.5, 0);
+  palmTrunkInst = mkInst(trunkGeo, palmTrunkMat, 22);
+  palmCrownInst = mkInst(palmFrondGeometry(), palmCrownMat, 22);
+  const postGeo = new THREE.BoxGeometry(0.14, 1.0, 0.14); postGeo.translate(0, 0.5, 0);
+  postInst = mkInst(postGeo, postMat, 72);
+  const topGeo = new THREE.BoxGeometry(0.17, 0.2, 0.17); topGeo.translate(0, 1.0, 0);
+  postTopInst = mkInst(topGeo, postTopMat, 72);
+  const mesaGeo = new THREE.CylinderGeometry(0.78, 1.0, 1, 9); mesaGeo.translate(0, 0.5, 0);
+  mesaInst = mkInst(mesaGeo, mesaMat, 10);
+
+  for(let i=0; i<66; i++){
+    const side = (i % 2 === 0) ? -1 : 1;
+    const k = Math.floor(i/2);
+    const near = (i % 6 < 2);
+    /* w is the dune's radius, so the distance is measured from its own edge:
+       nothing may reach the road or the camera */
+    const w = near ? (6 + Math.random()*8) : (16 + Math.random()*30);
+    const dist = near ? (ROAD_W/2 + w + 5 + Math.random()*8) : (ROAD_W/2 + w + 12 + Math.random()*150);
+    const h = near ? (2.2 + Math.random()*3.5) : (6 + Math.random()*13);
+    dunes.push({inst:duneInst, i:i, x: side*dist, z: 130 - k*26 - Math.random()*14, w:w, h:h, rot: Math.random()*Math.PI});
+    duneInst.setColorAt(i, new THREE.Color().setScalar(0.86 + Math.random()*0.26));
+  }
+  for(let i=0; i<46; i++){
+    const side = (i % 2 === 0) ? -1 : 1;
+    const k = Math.floor(i/2);
+    rocks.push({inst:rockInst, i:i, x: side*(ROAD_W/2 + 7 + Math.random()*20), z: 40 - k*23 - Math.random()*8,
+                s: 0.5 + Math.random()*1.7, rot: Math.random()*Math.PI});
+  }
+  for(let i=0; i<22; i++){
+    const side = (i % 2 === 0) ? -1 : 1;
+    const k = Math.floor(i/2);
+    palms.push({i:i, x: side*(ROAD_W/2 + 5.6 + Math.random()*3.4), z: 30 - k*48, s: 0.8 + Math.random()*0.6, rot: Math.random()*Math.PI*2});
+  }
+  for(let i=0; i<72; i++){
+    const side = (i % 2 === 0) ? -1 : 1;
+    const k = Math.floor(i/2);
+    posts.push({i:i, x: side*(ROAD_W/2 + 1.4), z: 30 - k*24});
+  }
+  for(let i=0; i<10; i++){
+    const side = (i % 2 === 0) ? -1 : 1;
+    const k = Math.floor(i/2);
+    mesas.push({inst:mesaInst, i:i, x: side*(190 + Math.random()*210), z: -220 - k*160, w: 40 + Math.random()*90, h: 22 + Math.random()*46, rot: Math.random()*Math.PI});
+    mesaInst.setColorAt(i, new THREE.Color().setScalar(0.82 + Math.random()*0.3));
+  }
+}
+
+const _mp = new THREE.Vector3(), _mq = new THREE.Quaternion(), _ms = new THREE.Vector3(), _mm = new THREE.Matrix4(), _mup = new THREE.Vector3(0,1,0);
+function syncDesert(){
+  for(const d of dunes){
+    _mp.set(d.x, -d.h*0.34, d.z); _mq.setFromAxisAngle(_mup, d.rot); _ms.set(d.w, d.h, d.w*0.8);
+    _mm.compose(_mp, _mq, _ms); d.inst.setMatrixAt(d.i, _mm);
+  }
+  duneInst.instanceMatrix.needsUpdate = true;
+  for(const r of rocks){
+    _mp.set(r.x, r.s*0.22, r.z); _mq.setFromAxisAngle(_mup, r.rot); _ms.set(r.s, r.s*0.85, r.s);
+    _mm.compose(_mp, _mq, _ms); r.inst.setMatrixAt(r.i, _mm);
+  }
+  rockInst.instanceMatrix.needsUpdate = true;
+  for(const p of palms){
+    _mp.set(p.x, 0, p.z); _mq.setFromAxisAngle(_mup, p.rot); _ms.set(p.s, p.s, p.s);
+    _mm.compose(_mp, _mq, _ms); palmTrunkInst.setMatrixAt(p.i, _mm);
+    _mp.set(p.x, 4.7*p.s, p.z);
+    _mm.compose(_mp, _mq, _ms); palmCrownInst.setMatrixAt(p.i, _mm);
+  }
+  palmTrunkInst.instanceMatrix.needsUpdate = true; palmCrownInst.instanceMatrix.needsUpdate = true;
+  for(const q of posts){
+    _mp.set(q.x, 0, q.z); _mq.identity(); _ms.set(1, 1, 1);
+    _mm.compose(_mp, _mq, _ms); postInst.setMatrixAt(q.i, _mm); postTopInst.setMatrixAt(q.i, _mm);
+  }
+  postInst.instanceMatrix.needsUpdate = true; postTopInst.instanceMatrix.needsUpdate = true;
+  for(const m of mesas){
+    _mp.set(m.x, -3, m.z); _mq.setFromAxisAngle(_mup, m.rot); _ms.set(m.w, m.h, m.w*0.85);
+    _mm.compose(_mp, _mq, _ms); m.inst.setMatrixAt(m.i, _mm);
+  }
+  mesaInst.instanceMatrix.needsUpdate = true;
+}
+syncDesert();
+
+const DESERT_PAL = {
+  day:     {sky:[0x7fb0d8, 0xe4d3ab, 0xfbeecb], fog:0xdccbab, near:70, far:360, ground:0xffffff, road:0x6b6156, roadBoost:1.9, dune:0xdcc08f, rock:0xab8f6a, crown:0x44682f, mesa:0xc9ab84, shoulder:0x9a845e},
+  evening: {sky:[0x2a2340, 0xd08a4a, 0xf6c07a], fog:0x8f6d4c, near:60, far:320, ground:0xa8825c, road:0x2f2823, roadBoost:1.15, dune:0x9c7d55, rock:0x7d6448, crown:0x2e4a2c, mesa:0x8a6d4e, shoulder:0x6d5a40},
+  night:   {sky:[0x05070f, 0x141020, 0x2a2038], fog:0x141020, near:60, far:320, ground:0xa08e72, road:0x201d1a, roadBoost:1.35, dune:0x93826a, rock:0x4a4034, crown:0x24402a, mesa:0x5e5142, shoulder:0x4a4236}
+};
+
+function applyMapColors(){
+  if(MAP === 0){
+    if(ground.material.map){ ground.material.map = null; ground.material.needsUpdate = true; }
+    return;
+  }
+  const pal = DESERT_PAL[THEME] || DESERT_PAL.night;
+  sky.material.uniforms.cTop.value.set(pal.sky[0]);
+  sky.material.uniforms.cHor.value.set(pal.sky[1]);
+  sky.material.uniforms.cGlow.value.set(pal.sky[2]);
+  scene.fog.color.set(pal.fog); scene.fog.near = pal.near; scene.fog.far = pal.far;
+  if(ground.material.map !== sandTex){ ground.material.map = sandTex; ground.material.needsUpdate = true; }
+  ground.material.color.setHex(pal.ground);
+  road.material.color.setHex(pal.road).multiplyScalar(pal.roadBoost || 1);
+  duneMat.color.setHex(pal.dune);
+  rockMat.color.setHex(pal.rock);
+  palmCrownMat.color.setHex(pal.crown);
+  mesaMat.color.setHex(pal.mesa);
+  desertShoulderMat.color.setHex(pal.shoulder);
+  if(scene.userData.stars) scene.userData.stars.visible = (THEME === 'night');
+  if(THEME === 'night'){
+    hemi.color.setHex(0x6d8fd0); hemi.groundColor.setHex(0x3a3226); hemi.intensity = 1.85;
+    moon.color.setHex(0xb8ccf8); moon.intensity = 1.9;
+  } else if(THEME === 'evening'){
+    hemi.intensity = 0.95; moon.intensity = 1.5;
+  }
+}
+
+function applyMapVisibility(){
+  const city = (MAP === 0);
+  for(const w of buildingMeshes) w.inst.visible = city;
+  for(const sh of shops) sh.inst.visible = city;
+  for(const sg of signs) sg.inst.visible = city;
+  if(signRefl) signRefl.visible = city;
+  if(typeof tower !== 'undefined') tower.visible = city;
+  for(const tr of trees){ tr.trunkInst.visible = city; tr.canopyInst.visible = city; }
+  for(const l of lamps){ l.poles.visible = city; l.heads.visible = city; l.pools.visible = city; }
+  /* the whole city kerb goes: the desert road sits on a gravel shoulder */
+  if(typeof curbs !== 'undefined') curbs.forEach(function(c){ c.visible = city; });
+  for(const sd of desertShoulders) sd.visible = !city;
+  try {
+    if(LK){
+      for(const k of ['lampStreak','lampHalo','signStreak','signHalo','redPool','sheen','sun','warmRim']){
+        if(LK[k] && LK[k].visible) LK[k].visible = city ? LK[k].visible : false;
+      }
+    }
+  } catch(e){ /* LK is built later on the first look pass */ }
+  if(duneInst){
+    duneInst.visible = !city; rockInst.visible = !city;
+    palmTrunkInst.visible = !city; palmCrownInst.visible = !city;
+    postInst.visible = !city; postTopInst.visible = !city;
+    mesaInst.visible = !city;
+  }
+}
+
+function applyMapLook(){
+  applyMapVisibility();
+  applyMapColors();
+}
+
+function setMap(id){
+  const n = Math.max(0, Math.min(MAPS.length-1, parseInt(id, 10) || 0));
+  const changed = (n !== MAP);
+  MAP = n;
+  SET.map = MAP; saveSet();
+  if(MAP === 0 && changed){ applyTheme(THEME); }
+  applyMapLook();
+  if(typeof layoutHud === 'function') layoutHud();
+  return MAP;
+}
+
 /* traffic */
 const traffic = [];
 const trafficColors = [0x1a2030, 0x30201f, 0x1c2a24, 0x2a2a33, 0x1f2233];
@@ -1001,6 +1234,7 @@ function updateWorld(dt){
   road.position.z = car.z - ROAD_LEN/2 + 40;
   ground.position.z = car.z;
   for(const c of curbs) c.position.z = road.position.z;
+  for(const s of desertShoulders) s.position.z = road.position.z;
 
   for(const d of dashes){
     if(d.z - car.z > 26) d.z -= DASH_SPAN;
@@ -1090,6 +1324,15 @@ function updateWorld(dt){
   for(; li<lampLights.length; li++) lampLights[li].position.set(0, -50, 0);
   for(const l of lamps){ l.poles.instanceMatrix.needsUpdate = true; l.heads.instanceMatrix.needsUpdate = true; l.pools.instanceMatrix.needsUpdate = true; }
   if(streaks[0]) streaks[0].inst.instanceMatrix.needsUpdate = true;
+
+  if(MAP === 1){
+    for(const d of dunes){ if(d.z - car.z > 220) d.z -= 900; }
+    for(const r of rocks){ if(r.z - car.z > 60) r.z -= 520; }
+    for(const p of palms){ if(p.z - car.z > 60) p.z -= 520; }
+    for(const q of posts){ if(q.z - car.z > 40) q.z -= 864; }
+    for(const m of mesas){ if(m.z - car.z > 420) m.z -= 1500; }
+    syncDesert();
+  }
 
   if(tower.position.z - car.z > 120) tower.position.z -= SPAN_B;
   if(tower.position.z < car.z - 700) tower.position.z = car.z - 500;
@@ -1317,6 +1560,7 @@ function applyTheme(name){
   compMat.uniforms.strength.value = t.bloom * qualityBloom;
   if(scene.userData.stars) scene.userData.stars.visible = (name !== 'day');
   if(typeof applyLook === 'function') applyLook();
+  if(typeof applyMapColors === 'function') applyMapColors();
 }
 
 /* ------------------------------------------------------------------ HUD layout */
@@ -1401,7 +1645,7 @@ function requestTilt(){
 
 /* ------------------------------------------------------------------ menu */
 /* ------------------------------------------------------------------ settings + language */
-const DEFAULTS = {sound:true, vol:0.7, quality:'fast', ctrl:'wheel', arrows:true, lang:'ar', look:'3d', name:'رايان'};
+const DEFAULTS = {sound:true, vol:0.7, quality:'fast', ctrl:'wheel', arrows:true, lang:'ar', look:'3d', name:'رايان', map:0};
 let SET = (function(){
   try{
     const raw = localStorage.getItem('dos.settings');
@@ -1446,6 +1690,7 @@ function applyQuality(){
   scene.fog.far = th.ffar || P.fogFar;
   if(typeof applyLook === 'function') applyLook();
   scene.fog.near = th.fnear || P.fogNear;
+  if(typeof applyMapLook === 'function') applyMapLook();
 }
 function applyBuildingBudget(){
   const P = qp();
@@ -1557,6 +1802,7 @@ function menuLayout(){
   const rowH = Math.round(S*0.075), rowGap = Math.round(S*0.018);
   const L0 = rowsLayout([
     {title:'العربية', items: CARS.map(function(c,i){ return {key:'car:'+i, label:c.name}; })},
+    {title:'الخريطة', items: MAPS.map(function(m){ return {key:'map:'+m.id, label: (LANG === 'en') ? m.en : m.name}; })},
     {title:'الوقت',   items: THEME_KEYS.map(function(k){ return {key:'theme:'+k, label:THEMES[k].label}; })},
     {title:'التحكم',  items: CTRLS.map(function(c){ return {key:'ctrl:'+c.k, label:c.label}; })},
     {title:'الكاميرا',items: CAMS.map(function(c){ return {key:'cam:'+c.k, label:c.label}; })},
@@ -1684,6 +1930,7 @@ function bigButton(b, S, tone){
 
 function activeFor(key){
   if(key.indexOf('car:') === 0) return carIdx === parseInt(key.slice(4), 10);
+  if(key.indexOf('map:') === 0) return MAP === parseInt(key.slice(4), 10);
   if(key.indexOf('theme:') === 0) return THEME === key.slice(6);
   if(key.indexOf('ctrl:') === 0) return ctrlMode === key.slice(5);
   if(key.indexOf('cam:') === 0) return camMode === key.slice(4);
@@ -2369,6 +2616,7 @@ function setKey(k, on){
   if(!on) return;
   if(k === 'sig:l'){ SIG = (SIG === 1 ? 0 : 1); return; }
   if(k === 'sig:r'){ SIG = (SIG === 2 ? 0 : 2); return; }
+  if(k.indexOf('map:') === 0){ setMap(parseInt(k.slice(4), 10)); return; }
   if(k.indexOf('theme:') === 0){ applyTheme(k.slice(6)); return; }
   if(k.indexOf('car:') === 0){ setCar(parseInt(k.slice(4), 10)); return; }
   if(k.indexOf('cam:') === 0){ camMode = k.slice(4); return; }
@@ -2381,7 +2629,7 @@ function setKey(k, on){
   if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); netCodeFocus(true); return; }
   if(k === 'net:start'){
     if(NET.players.length < 2){ NET.err = ''; NET.msg = 'مستني لاعب تاني يدخل'; layoutHud(); return; }
-    netSend({t:'start'}); return;
+    netSend({t:'start', map:MAP}); return;
   }
   if(k === 'net:leave'){ netLeave(); PANEL = 'home'; layoutHud(); return; }
   if(k === 'download'){
@@ -2639,6 +2887,7 @@ function applyLook(){
   plateAmb.intensity = (THEME === 'day' ? 2.2 : 1.9)*lp;
   if(typeof curbs !== 'undefined') for(const c of curbs) c.visible = !plate;
   scene.fog.far = plate ? 1200 : qp().fogFar;
+  if(typeof applyMapLook === 'function') applyMapLook();
 }
 let roadPhase = 0;
 function updatePlate(dt){
@@ -2822,6 +3071,7 @@ function netConnect(cb){
     if(m.t === 'hello'){ NET.me = m.id; return; }
     if(m.t === 'room'){
       NET.code = m.code || NET.code; NET.players = m.players || []; NET.host = m.hostId || '';
+      if(m.map != null && m.map !== MAP) setMap(m.map);
       NET.msg = ''; NET.err = ''; NET.joinedAs = ''; NET.revTried = false; netTouchPlayers(NET.players); layoutHud(); return;
     }
     if(m.t === 'host'){ NET.host = NET.me; return; }
@@ -2844,6 +3094,7 @@ function netConnect(cb){
       NET.startAt = m.startAt; NET.offset = Date.now() - (m.serverNow || Date.now());
       NET.order = null; NET.pending = true; NET.err = '';
       if(m.len) RACE.len = m.len;
+      if(m.map != null && m.map !== MAP) setMap(m.map);
       NET.raceT0 = 0; NET.acc = 0;
       NET.gridX = netLaneX();
       RACE.done = false; resetRace(); car.x = NET.gridX;
@@ -2864,12 +3115,12 @@ function netConnect(cb){
     }
   };
 }
-function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName()}); }); }
+function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName(), map:MAP}); }); }
 function netJoin(code){
   PANEL = 'net'; layoutHud(); netCodeFocus(false);
   const c = netParseCode(code) || String(code || '').replace(/[^0-9]/g, '').slice(0, 6);
   NET.joinedAs = c; NET.revTried = false; NET.err = ''; NET.msg = '';
-  netConnect(function(){ netSend({t:'join', code:c, name:playerName()}); });
+  netConnect(function(){ netSend({t:'join', code:c, name:playerName(), map:MAP}); });
 }
 function netLeave(){ netSend({t:'leave'}); NET.code=''; NET.players=[]; NET.order=null; NET.pending=false; remoteCars.forEach(function(c){ c.group.visible=false; }); layoutHud(); }
 function netPlaceRemote(){
@@ -3174,6 +3425,8 @@ window.__ui = function(){
           ctrl: ctrlMode, set: SET, err: window.__err,
           items: (L.menuItems || []).map(function(c){ return {key: c.key, x: c.x, y: c.y, w: c.w, h: c.h}; })};
 };
+window.__map = function(id){ return setMap(id); };
+window.__mapdbg = function(){ return {map:MAP, theme:THEME, bld:buildingMeshes[0].inst.visible, shop:shops[0].inst.visible, lamp:lamps[0].poles.visible, tree:trees[0].trunkInst.visible, dune:duneInst.visible, post:postInst.visible, tower:tower.visible, groundMap:!!ground.material.map, fog:scene.fog.color.getHexString()}; };
 window.__quality = function(q){ SET.quality = q; applyQuality(); return {q: SET.quality, dpr: DPR, post: !POST_OFF, fogFar: scene.fog.far, buildings: buildingMeshes.map(function(m){ return m.inst.count; })}; };
 window.__fps = function(){ return {fps: FPS, w: W, h: H, dpr: DPR}; };
 window.__hud = function(){ return {W:W, H:H, HW:HW, HH:HH, safe:SAFE, dpr:DPR, hdpr:HDPR, mobile:MOBILE, q:SET.quality}; };
@@ -3265,6 +3518,7 @@ if(DEMO){
 }
 
 /* the player's graphics choice stands: the city is brought back inside the light profile instead */
+MAP = Math.max(0, Math.min(MAPS.length-1, parseInt(qs.get('map'), 10) || SET.map || 0));
 applyTheme(qs.get('theme') || 'night');
 applyQuality();
 applyLook();
@@ -3568,6 +3822,7 @@ function applyShippedLook(){
             chipLine:'rgba(255,255,255,0.12)', btnBg:'rgba(255,255,255,0.08)', btnLine:'rgba(255,255,255,0.18)'});
   }
   syncLook();
+  if(typeof applyMapLook === 'function') applyMapLook();
 }
 dressCar();
 applyShippedLook();
