@@ -1128,12 +1128,18 @@ function updateWorld(dt){
     for(const w of t.wheels) w.rotation.x -= t.speed*dt/0.37;
   }
   if(!RACE.done){
-    RACE.place = 1 + traffic.filter(function(t){ return t.d > car.dist; }).length;
+    /* online the room decides the rank; the bots are only traffic on the road */
+    if(!ONLINE) RACE.place = 1 + traffic.filter(function(t){ return t.d > car.dist; }).length;
     if(car.dist >= RACE.len){
       RACE.done = true;
+      if(ONLINE){
+        RACE.time = netElapsed();
+        RACE.place = 1 + NET.players.filter(function(p){ return p.id !== NET.me && p.done && p.place; }).length;
+      } else {
+        RACE.time = simTime;
+        RACE.place = 1 + traffic.filter(function(t){ return t.d >= RACE.len; }).length;
+      }
       netFinish();
-      RACE.time = simTime;
-      RACE.place = 1 + traffic.filter(function(t){ return t.d >= RACE.len; }).length;
     }
   }
 }
@@ -1808,7 +1814,8 @@ function drawHud(){
     return;
   }
 
-  if(MENU){ if(NET.pending && NET.startAt) drawCountdown(); else drawMenu(); return; }
+  if(NET.pending && NET.startAt){ drawCountdown(); return; }
+  if(MENU){ drawMenu(); return; }
   if(RACE.done){ drawResult(); return; }
   if(PAUSED){ drawPause(); return; }
 
@@ -1902,7 +1909,13 @@ function drawHud(){
   rr(g, L.counter.x, L.counter.y, L.counter.w, L.counter.h, L.counter.h/2); g.fill();
   g.fillStyle = '#eaf0ff';
   g.font = '700 ' + Math.round(S*0.03) + 'px "Noto Kufi Arabic", system-ui, sans-serif';
-  g.fillText('ترتيبك ' + RACE.place + ' من ' + (traffic.length + 1), W*0.5, L.counter.y + L.counter.h/2);
+  let rankNow = RACE.place, rankOf = traffic.length + 1;
+  if(ONLINE && NET.players.length){
+    let ahead = 0;
+    for(const p of NET.players){ if(p.id !== NET.me && (p.d || 0) > car.dist + 0.5) ahead++; }
+    rankNow = ahead + 1; rankOf = NET.players.length;
+  }
+  g.fillText('ترتيبك ' + rankNow + ' من ' + rankOf, W*0.5, L.counter.y + L.counter.h/2);
 
   /* theme pills */
   for(const t of L.themes){
@@ -2200,13 +2213,14 @@ function drawResult(){
     const line = NET.order.map(function(p){ return p.place + '. ' + p.name; }).join('   ');
     g.fillText(line.slice(0, 70), W/2, py + ph*0.66);
   }
+  const canRestart = !(ONLINE && NET.code) || NET.me === NET.host;
   const b = {x: W/2 - S*0.18, y: py + ph*0.72, w: S*0.36, h: S*0.11};
-  L.resultBtn = b;
-  g.fillStyle = 'rgba(198,255,61,0.95)';
+  L.resultBtn = canRestart ? b : null;
+  g.fillStyle = canRestart ? 'rgba(198,255,61,0.95)' : 'rgba(255,255,255,0.10)';
   rr(g, b.x, b.y, b.w, b.h, S*0.025); g.fill();
-  g.fillStyle = '#08130a';
+  g.fillStyle = canRestart ? '#08130a' : 'rgba(234,240,255,0.55)';
   g.font = '900 ' + Math.round(S*0.042) + 'px "Noto Kufi Arabic", system-ui, sans-serif';
-  g.fillText('سباق تاني', W/2, b.y + b.h/2);
+  g.fillText(canRestart ? 'سباق تاني' : 'مستني صاحب الغرفة', W/2, b.y + b.h/2);
 }
 
 function exitGame(){
@@ -2368,7 +2382,14 @@ function setKey(k, on){
     ONLINE = false; applyQuality(); layoutHud(); return;
   }
   if(k === 'resume'){ PAUSED = false; return; }
-  if(k === 'again'){ resetRace(); return; }
+  if(k === 'again'){
+    if(ONLINE && NET.code){
+      /* a restart is a room event: the server stamps a fresh start for both phones */
+      if(NET.me === NET.host) netSend({t:'start'});
+      return;
+    }
+    resetRace(); return;
+  }
   if(k === 'exit'){ exitGame(); return; }
   if(k === 'wheel'){ if(!on) wheelTarget = 0; return; }
 }
@@ -2632,13 +2653,32 @@ function updatePosts(){
 
 /* ------------------------------------------------------------------ online rooms */
 const NET_URL = qs.get('srv') || 'wss://dos-rooms.ghayar-rooms.workers.dev';
-const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false};
+const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false, gridX:0, acc:0, raceT0:0};
 const remoteCars = [];
 for(let i=0;i<5;i++){
   const c = makeCar({simple:true, color:[0x8c1d2a,0x2a6f4a,0x6a4a8c,0xb8862a,0x2a4a8c][i]});
   c.group.visible = false;
   scene.add(c.group);
   remoteCars.push(c);
+}
+/* starting grid: every player in the room gets its own lane at the line,
+   in the same order on both phones, so two cars stand side by side */
+function netLaneSlot(i, n){
+  if(n <= 1) return 0;
+  const x = (i - (n - 1)/2) * 5.0;
+  return Math.max(-8.7, Math.min(8.7, x));
+}
+function netLaneOf(id){
+  const n = NET.players.length;
+  let i = 0;
+  for(let k=0;k<NET.players.length;k++){ if(NET.players[k].id === id){ i = k; break; } }
+  return netLaneSlot(i, n);
+}
+function netLaneX(){ return netLaneOf(NET.me); }
+/* the race clock is the room server's clock, not each phone's own timer */
+function netElapsed(){
+  if(NET.raceT0) return Math.max(0, (Date.now() - NET.offset - NET.raceT0)/1000);
+  return simTime;
 }
 function netSend(o){ try { if(NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(o)); } catch(e){} }
 function netConnect(cb){
@@ -2659,13 +2699,28 @@ function netConnect(cb){
     if(m.t === 'host'){ NET.host = NET.me; return; }
     if(m.t === 'err'){ NET.err = m.msg || 'حصلت مشكلة'; NET.msg = ''; return; }
     if(m.t === 'go'){
+      /* the room server stamps the start; both phones count down to that instant */
       NET.startAt = m.startAt; NET.offset = Date.now() - (m.serverNow || Date.now());
       NET.order = null; NET.pending = true; NET.err = '';
       if(m.len) RACE.len = m.len;
+      NET.raceT0 = 0; NET.acc = 0;
+      NET.gridX = netLaneX();
+      RACE.done = false; resetRace(); car.x = NET.gridX;
+      MENU = true; PANEL = 'net'; layoutHud();
       return;
     }
-    if(m.t === 'state'){ NET.players = m.players || []; netPlaceRemote(); return; }
-    if(m.t === 'finish'){ NET.order = m.order || null; return; }
+    if(m.t === 'state'){
+      NET.players = m.players || []; netPlaceRemote();
+      if(ONLINE && RACE.done){
+        for(const p of NET.players){ if(p.id === NET.me && p.place) RACE.place = p.place; }
+      }
+      return;
+    }
+    if(m.t === 'finish'){
+      NET.order = m.order || null;
+      if(NET.order){ for(const p of NET.order){ if(p.id === NET.me && p.place) RACE.place = p.place; } }
+      return;
+    }
   };
 }
 function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:'رايان'}); }); }
@@ -2677,7 +2732,9 @@ function netPlaceRemote(){
     const p = others[i];
     if(!p || p.d === undefined){ c.group.visible = false; return; }
     c.group.visible = true;
-    c.group.position.set(p.x || 0, 0, -(p.d || 0));
+    /* same coordinate space as the local car: the room distance is measured from
+       this race's start line, and car.z keeps growing across races */
+    c.group.position.set(p.x || netLaneOf(p.id), 0, car.z - ((p.d || 0) - car.dist));
     c.group.rotation.y = 0;
   });
 }
@@ -2685,8 +2742,14 @@ let lastNetSend = 0;
 function netTick(dt){
   if(NET.pending && NET.startAt){
     if(Date.now() - NET.offset >= NET.startAt){
-      NET.pending = false; NET.startAt = 0;
-      resetRace(); MENU = false; PANEL = 'home';
+      /* start on the room server's clock; if this phone woke up late, let the
+         fixed-step clock catch up to the same instant instead of running behind */
+      const late = Math.max(0, (Date.now() - NET.offset - NET.startAt)/1000);
+      NET.raceT0 = NET.startAt;
+      NET.startAt = 0; NET.pending = false;
+      resetRace(); car.x = NET.gridX;
+      NET.acc = Math.min(0.4, late);
+      MENU = false; PANEL = 'home';
     }
   }
   if(!ONLINE || MENU || PAUSED || RACE.done) return;
@@ -2698,7 +2761,8 @@ function netTick(dt){
 }
 function netFinish(){
   if(!ONLINE || !NET.code) return;
-  netSend({t:'fin', d: car.dist, time: simTime});
+  /* the time sent is the room clock, so the server's order is fair across phones */
+  netSend({t:'fin', d: car.dist, time: +netElapsed().toFixed(2)});
 }
 
 function netLayout(){
@@ -2828,10 +2892,22 @@ function drawCountdown(){
 
 let fpsT0 = 0, fpsN = 0, hudTick = 0;
 function frame(now){
-  const dt = Math.min(0.05, Math.max(0, (now - last)/1000)) || 0.016;
+  const realDt = Math.max(0, (now - last)/1000);
+  const dt = Math.min(0.05, realDt) || 0.016;
   last = now;
   if(!running) return;
-  if(!DEMO) step(dt);
+  if(!DEMO){
+    if(ONLINE && !MENU && !PAUSED && !RACE.done){
+      /* online: fixed 1/60 steps paced by the real clock, so a phone that renders
+         slower still runs the race at real speed and both times line up */
+      NET.acc = Math.min(0.5, (NET.acc || 0) + (realDt || 0.016));
+      let guard = 0;
+      while(NET.acc >= 1/60 && guard++ < 30){ step(1/60); NET.acc -= 1/60; }
+    } else {
+      NET.acc = 0;
+      step(dt);
+    }
+  }
   netTick(dt);
   updatePlate(dt);
   render();
@@ -2869,6 +2945,10 @@ window.__fps = function(){ return {fps: FPS, w: W, h: H, dpr: DPR}; };
 window.__hud = function(){ return {W:W, H:H, HW:HW, HH:HH, safe:SAFE, dpr:DPR, hdpr:HDPR, mobile:MOBILE, q:SET.quality}; };
 window.__scale = function(v){ AUTO = Math.max(0.3, Math.min(1.1, v)); applyQuality(); return DPR; };
 window.__net = function(){ return {pending: NET.pending, offset: NET.offset, code: NET.code, me: NET.me, host: NET.host, players: NET.players, err: NET.err, msg: NET.msg, order: NET.order, connected: NET.connected, startAt: NET.startAt, keypad: NET.keypad}; };
+window.__netView = () => ({me:NET.me, code:NET.code, host:NET.host, players:NET.players.map(function(p){return {id:p.id,d:p.d,place:p.place,done:p.done};}),
+  remote:remoteCars.map(function(c){return {vis:c.group.visible, x:+c.group.position.x.toFixed(2), z:+c.group.position.z.toFixed(2)};}),
+  carZ:+car.z.toFixed(2), dist:+car.dist.toFixed(2), x:+car.x.toFixed(2), place:RACE.place, done:RACE.done,
+  startAt:NET.startAt, raceT0:NET.raceT0, simTime:+simTime.toFixed(2), now:Date.now()});
 window.__netCreate = netCreate;
 window.__netJoin = netJoin;
 window.__tap = function(x, y){ const k = hit(x, y); if(k) setKey(k, true); return k || null; };
@@ -2977,5 +3057,6 @@ else {
   if(bt0) bt0.classList.add('hide');
 }
 </script>
+<!-- build: online sync fix (start clock, grid lanes, room rank, room restart, shared finish time) -->
 </body>
 </html>
