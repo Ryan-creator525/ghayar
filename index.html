@@ -20,6 +20,8 @@
 </style>
 </head>
 <body>
+<input id="codebox" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" aria-hidden="true"
+       style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;background:transparent;color:transparent;z-index:-1">
 <canvas id="c"></canvas>
 <div id="boot">جاري التحميل…</div>
 <script src="./carmodels.js"></script>
@@ -2213,7 +2215,7 @@ function drawResult(){
     const line = NET.order.map(function(p){ return p.place + '. ' + p.name; }).join('   ');
     g.fillText(line.slice(0, 70), W/2, py + ph*0.66);
   }
-  const canRestart = !(ONLINE && NET.code) || NET.me === NET.host;
+  const canRestart = !NET.code || NET.me === NET.host;
   const b = {x: W/2 - S*0.18, y: py + ph*0.72, w: S*0.36, h: S*0.11};
   L.resultBtn = canRestart ? b : null;
   g.fillStyle = canRestart ? 'rgba(198,255,61,0.95)' : 'rgba(255,255,255,0.10)';
@@ -2343,8 +2345,11 @@ function setKey(k, on){
   if(k === 'mode:online'){ ONLINE = true; return; }
   if(k === 'start'){ if(ONLINE){ PANEL = 'net'; layoutHud(); return; } resetRace(); MENU = false; PANEL = 'home'; return; }
   if(k === 'net:create'){ netCreate(); PANEL = 'net'; layoutHud(); return; }
-  if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); return; }
-  if(k === 'net:start'){ netSend({t:'start'}); return; }
+  if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); netCodeFocus(true); return; }
+  if(k === 'net:start'){
+    if(NET.players.length < 2){ NET.err = ''; NET.msg = 'مستني لاعب تاني يدخل'; layoutHud(); return; }
+    netSend({t:'start'}); return;
+  }
   if(k === 'net:leave'){ netLeave(); PANEL = 'home'; layoutHud(); return; }
   if(k === 'download'){
     try {
@@ -2368,7 +2373,7 @@ function setKey(k, on){
   if(k === 'pause'){ PAUSED = false; MENU = true; PANEL = 'home'; layoutHud(); return; }
   if(k === 'options'){ PANEL = 'options'; layoutHud(); return; }
   if(k === 'settings'){ PANEL = 'settings'; layoutHud(); return; }
-  if(k === 'back'){ PANEL = 'home'; layoutHud(); return; }
+  if(k === 'back'){ netCodeFocus(false); PANEL = 'home'; layoutHud(); return; }
   if(k === 'lang'){ setLang(LANG === 'ar' ? 'en' : 'ar'); return; }
   if(k === 'mode'){ ONLINE = !ONLINE; layoutHud(); return; }
   if(k.indexOf('sfx:') === 0){ SET.sound = (k.slice(4) === 'on'); saveSet(); return; }
@@ -2383,7 +2388,7 @@ function setKey(k, on){
   }
   if(k === 'resume'){ PAUSED = false; return; }
   if(k === 'again'){
-    if(ONLINE && NET.code){
+    if(NET.code){
       /* a restart is a room event: the server stamps a fresh start for both phones */
       if(NET.me === NET.host) netSend({t:'start'});
       return;
@@ -2665,7 +2670,7 @@ for(let i=0;i<5;i++){
    in the same order on both phones, so two cars stand side by side */
 function netLaneSlot(i, n){
   if(n <= 1) return 0;
-  const x = (i - (n - 1)/2) * 5.0;
+  const x = (i - (n - 1)/2) * 4.2;
   return Math.max(-8.7, Math.min(8.7, x));
 }
 function netLaneOf(id){
@@ -2680,6 +2685,46 @@ function netElapsed(){
   if(NET.raceT0) return Math.max(0, (Date.now() - NET.offset - NET.raceT0)/1000);
   return simTime;
 }
+/* a pasted room code: strip spaces, newlines and the invisible direction marks,
+   accept Arabic-Indic digits, and pull the six digits out of a longer string */
+function netParseCode(raw){
+  if(raw === undefined || raw === null) return '';
+  let t = String(raw).replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
+  t = t.replace(/[\u0660-\u0669]/g, function(ch){ return String(ch.charCodeAt(0) - 0x0660); });
+  t = t.replace(/[\u06F0-\u06F9]/g, function(ch){ return String(ch.charCodeAt(0) - 0x06F0); });
+  t = t.replace(/[^0-9]/g, '');
+  return t.length >= 6 ? t.slice(0, 6) : '';
+}
+const codeBox = document.getElementById('codebox');
+function netPasted(txt){
+  const c = netParseCode(txt);
+  if(!c) return false;
+  NET.keypad = c; NET.err = ''; layoutHud();
+  netJoin(c);
+  return true;
+}
+function netCodeFocus(on){
+  try {
+    if(!codeBox) return;
+    if(on){ if(PANEL === 'code') codeBox.focus(); }
+    else codeBox.blur();
+  } catch(e){}
+}
+if(codeBox){
+  codeBox.addEventListener('paste', function(e){
+    const d = e.clipboardData || window.clipboardData;
+    if(d){ e.preventDefault(); netPasted(d.getData('text') || ''); }
+  });
+  codeBox.addEventListener('input', function(){
+    const v = codeBox.value; codeBox.value = '';
+    if(PANEL === 'code') netPasted(v);
+  });
+}
+document.addEventListener('paste', function(e){
+  if(PANEL !== 'code') return;
+  const d = e.clipboardData || window.clipboardData;
+  if(d){ e.preventDefault(); netPasted(d.getData('text') || ''); }
+});
 function netSend(o){ try { if(NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(o)); } catch(e){} }
 function netConnect(cb){
   if(NET.ws && NET.ws.readyState === 1){ cb && cb(); return; }
@@ -2694,10 +2739,23 @@ function netConnect(cb){
     if(m.t === 'hello'){ NET.me = m.id; return; }
     if(m.t === 'room'){
       NET.code = m.code || NET.code; NET.players = m.players || []; NET.host = m.hostId || '';
-      NET.msg = ''; NET.err = ''; layoutHud(); return;
+      NET.msg = ''; NET.err = ''; NET.joinedAs = ''; NET.revTried = false; layoutHud(); return;
     }
     if(m.t === 'host'){ NET.host = NET.me; return; }
-    if(m.t === 'err'){ NET.err = m.msg || 'حصلت مشكلة'; NET.msg = ''; return; }
+    if(m.t === 'err'){
+      NET.err = m.msg || 'حصلت مشكلة'; NET.msg = '';
+      /* the code is drawn right to left, so a code typed as it looks on screen
+         can arrive reversed; try that order once before giving up */
+      if(NET.joinedAs && !NET.revTried && NET.joinedAs.length === 6){
+        const rev = NET.joinedAs.split('').reverse().join('');
+        if(rev !== NET.joinedAs){
+          NET.revTried = true; NET.joinedAs = rev;
+          NET.err = ''; NET.msg = 'بجرّب الكود بالعكس…'; layoutHud();
+          netSend({t:'join', code:rev, name:'رايان'});
+        }
+      }
+      return;
+    }
     if(m.t === 'go'){
       /* the room server stamps the start; both phones count down to that instant */
       NET.startAt = m.startAt; NET.offset = Date.now() - (m.serverNow || Date.now());
@@ -2724,7 +2782,12 @@ function netConnect(cb){
   };
 }
 function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:'رايان'}); }); }
-function netJoin(code){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'join', code:code, name:'رايان'}); }); }
+function netJoin(code){
+  PANEL = 'net'; layoutHud(); netCodeFocus(false);
+  const c = netParseCode(code) || String(code || '').replace(/[^0-9]/g, '').slice(0, 6);
+  NET.joinedAs = c; NET.revTried = false; NET.err = ''; NET.msg = '';
+  netConnect(function(){ netSend({t:'join', code:c, name:'رايان'}); });
+}
 function netLeave(){ netSend({t:'leave'}); NET.code=''; NET.players=[]; NET.order=null; NET.pending=false; remoteCars.forEach(function(c){ c.group.visible=false; }); layoutHud(); }
 function netPlaceRemote(){
   const others = NET.players.filter(function(p){ return p.id !== NET.me; }).slice(0, 5);
@@ -2733,8 +2796,10 @@ function netPlaceRemote(){
     if(!p || p.d === undefined){ c.group.visible = false; return; }
     c.group.visible = true;
     /* same coordinate space as the local car: the room distance is measured from
-       this race's start line, and car.z keeps growing across races */
-    c.group.position.set(p.x || netLaneOf(p.id), 0, car.z - ((p.d || 0) - car.dist));
+       this race's start line, and car.z keeps growing across races.
+       A player who has finished stays parked at the finish line. */
+    const pd = (p.done && p.place) ? Math.max(RACE.len, p.d || 0) : (p.d || 0);
+    c.group.position.set(p.x || netLaneOf(p.id), 0, car.z - (pd - car.dist));
     c.group.rotation.y = 0;
   });
 }
@@ -2751,6 +2816,12 @@ function netTick(dt){
       NET.acc = Math.min(0.4, late);
       MENU = false; PANEL = 'home';
     }
+  }
+  if(ONLINE && NET.raceT0 && !MENU && !PAUSED && !RACE.done){
+    /* if the phone stalled (a slow frame, a notification), let the sim catch up
+       to the room clock instead of running behind the other car */
+    const drift = netElapsed() - simTime;
+    if(drift > 0.25) NET.acc = Math.min(1.5, (NET.acc || 0) + Math.min(drift, 1.5));
   }
   if(!ONLINE || MENU || PAUSED || RACE.done) return;
   const now = performance.now();
@@ -2868,10 +2939,10 @@ function drawNet(){
   }
   if(M.backBtn) bigButton(M.backBtn, S, 'dark');
   if(NET.err || NET.msg){
-    g.fillStyle = NET.err ? '#ff9aa8' : 'rgba(200,212,235,0.8)';
-    g.font = fk(700, S*0.026);
+    g.fillStyle = NET.err ? '#ff9aa8' : 'rgba(198,255,61,0.9)';
+    g.font = fk(700, S*0.028);
     g.textAlign = 'center';
-    g.fillText(NET.err || NET.msg, cx, H*0.90);
+    g.fillText(NET.err || NET.msg, cx, NET.code ? H*0.605 : H*0.90);
   }
 }
 
