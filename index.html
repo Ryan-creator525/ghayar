@@ -1925,7 +1925,7 @@ function drawHud(){
 
   /* who is with you in the room, right now */
   if(ONLINE && NET.players.length > 1){
-    const y2 = L.counter.y + L.counter.h + Math.round(S*0.030);
+    const y2 = L.counter.y - Math.round(S*0.026);
     const dotR = Math.max(2, S*0.006), gapW = S*0.026;
     g.font = fk(600, S*0.020);
     const parts = NET.players.slice(0, 4).map(function(p){
