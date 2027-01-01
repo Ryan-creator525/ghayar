@@ -20,6 +20,8 @@
 </style>
 </head>
 <body>
+<input id="namebox" type="text" inputmode="text" maxlength="14" autocomplete="off" autocapitalize="off" spellcheck="false" aria-hidden="true"
+       style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;background:transparent;color:transparent;z-index:-1">
 <input id="codebox" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" aria-hidden="true"
        style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;background:transparent;color:transparent;z-index:-1">
 <canvas id="c"></canvas>
@@ -1399,7 +1401,7 @@ function requestTilt(){
 
 /* ------------------------------------------------------------------ menu */
 /* ------------------------------------------------------------------ settings + language */
-const DEFAULTS = {sound:true, vol:0.7, quality:'fast', ctrl:'wheel', arrows:true, lang:'ar', look:'3d'};
+const DEFAULTS = {sound:true, vol:0.7, quality:'fast', ctrl:'wheel', arrows:true, lang:'ar', look:'3d', name:'رايان'};
 let SET = (function(){
   try{
     const raw = localStorage.getItem('dos.settings');
@@ -1575,15 +1577,16 @@ function menuLayout(){
 
 function settingsLayout(){
   const S = Math.min(W, H);
-  const rowH = Math.round(S*0.062), rowGap = Math.round(S*0.015);
+  const rowH = Math.round(S*0.058), rowGap = Math.round(S*0.013);
   const L0 = rowsLayout([
+    {title:'اسمك',       items:[{key:'name:edit',label: playerName() + ' ✎'}]},
     {title:'الصوت',      items:[{key:'sfx:on',label:'مفتوح'},{key:'sfx:off',label:'مقفول'}]},
     {title:'مستوى الصوت', items:[{key:'vol:0.3',label:'30%'},{key:'vol:0.7',label:'70%'},{key:'vol:1',label:'100%'}]},
     {title:'الجرافيك',   items:[{key:'q:high',label:'عالي'},{key:'q:bal',label:'متوازن'},{key:'q:fast',label:'سريع'}]},
     {title:'التحكم',     items: CTRLS.map(function(c){ return {key:'ctrl:'+c.k, label:c.label}; })},
     {title:'الأسهم',     items:[{key:'arrows:on',label:'ظاهرة'},{key:'arrows:off',label:'مخفية'}]},
     {title:'اللغة',      items:[{key:'lang:ar',label:'عربي'},{key:'lang:en',label:'English'}]}
-  ], rowH, rowGap, Math.round(H*0.22));
+  ], rowH, rowGap, Math.round(H*0.19));
   const P = L0.P;
   const by = H - P.pad - Math.round(S*0.10);
   const resetW = Math.round(P.innerW*0.34);
@@ -1918,7 +1921,30 @@ function drawHud(){
     for(const p of NET.players){ if(p.id !== NET.me && (p.d || 0) > car.dist + 0.5) ahead++; }
     rankNow = ahead + 1; rankOf = NET.players.length;
   }
-  g.fillText('ترتيبك ' + rankNow + ' من ' + rankOf, W*0.5, L.counter.y + L.counter.h/2);
+  g.fillText('ترتيبك ' + rankNow + '  من  ' + rankOf, W*0.5, L.counter.y + L.counter.h/2);
+
+  /* who is with you in the room, right now */
+  if(ONLINE && NET.players.length > 1){
+    const y2 = L.counter.y + L.counter.h + Math.round(S*0.030);
+    const dotR = Math.max(2, S*0.006), gapW = S*0.026;
+    g.font = fk(600, S*0.020);
+    const parts = NET.players.slice(0, 4).map(function(p){
+      return {label: (p.id === NET.me ? 'انت' : (p.name || 'لاعب')), col: netStateOf(p).col};
+    });
+    let total = 0;
+    for(const it of parts){ total += dotR*4 + g.measureText(it.label).width + gapW; }
+    let x = W*0.5 - total/2 + gapW*0.5;
+    for(const it of parts){
+      g.fillStyle = it.col;
+      g.beginPath(); g.arc(x + dotR, y2, dotR, 0, 7); g.fill();
+      x += dotR*4;
+      g.fillStyle = 'rgba(234,240,255,0.82)';
+      g.textAlign = 'left';
+      g.fillText(it.label, x, y2);
+      x += g.measureText(it.label).width + gapW;
+    }
+    g.textAlign = 'center';
+  }
 
   /* theme pills */
   for(const t of L.themes){
@@ -2345,6 +2371,7 @@ function setKey(k, on){
   if(k === 'mode:offline'){ ONLINE = false; return; }
   if(k === 'mode:online'){ ONLINE = true; return; }
   if(k === 'start'){ if(ONLINE){ PANEL = 'net'; layoutHud(); return; } resetRace(); MENU = false; PANEL = 'home'; return; }
+  if(k === 'name:edit'){ nameEdit(true); return; }
   if(k === 'net:create'){ netCreate(); PANEL = 'net'; layoutHud(); return; }
   if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); netCodeFocus(true); return; }
   if(k === 'net:start'){
@@ -2669,6 +2696,29 @@ for(let i=0;i<5;i++){
 }
 /* starting grid: every player in the room gets its own lane at the line,
    in the same order on both phones, so two cars stand side by side */
+/* who is actually in the room: a player counts as connected while their numbers
+   keep moving; a frozen car that was moving reads as gone, a parked one as idle */
+function netTouchPlayers(list){
+  const now = Date.now();
+  NET.prev = NET.prev || {}; NET.seen = NET.seen || {};
+  for(const p of (list || [])){
+    const prev = NET.prev[p.id];
+    if(!NET.seen[p.id] || !prev || prev.d !== p.d || prev.x !== p.x || prev.s !== p.s) NET.seen[p.id] = now;
+    NET.prev[p.id] = {d:p.d, x:p.x, s:p.s};
+  }
+}
+function netStateOf(p){
+  const on = {key:'on', label:'متصل', col:'rgba(' + ACCENT + ',0.95)'};
+  const idle = {key:'idle', label:'ساكن', col:'rgba(255,200,90,0.95)'};
+  const gone = {key:'gone', label:'بعيد', col:'rgba(255,120,140,0.95)'};
+  if(!p) return gone;
+  if(p.id === NET.me) return NET.connected ? on : {key:'gone', label:'مش متصل', col:gone.col};
+  const inRace = ONLINE && !MENU && !PAUSED && !RACE.done && !!NET.raceT0;
+  if(!inRace) return on;
+  const quiet = Date.now() - ((NET.seen || {})[p.id] || 0);
+  if(quiet > 4000) return ((p.s || 0) > 1) ? gone : idle;
+  return on;
+}
 function netLaneSlot(i, n){
   if(n <= 1) return 0;
   const x = (i - (n - 1)/2) * 4.2;
@@ -2726,6 +2776,32 @@ document.addEventListener('paste', function(e){
   const d = e.clipboardData || window.clipboardData;
   if(d){ e.preventDefault(); netPasted(d.getData('text') || ''); }
 });
+/* his own player name: typed in settings, kept on the device, sent to the room */
+function playerName(){
+  const n = String((SET && SET.name) || '').replace(/\s+/g, ' ').trim().slice(0, 14);
+  return n || 'رايان';
+}
+const nameBox = document.getElementById('namebox');
+function nameEdit(on){
+  try{
+    if(!nameBox) return;
+    if(on){
+      nameBox.value = (SET.name || playerName());
+      nameBox.focus();
+      if(nameBox.setSelectionRange) nameBox.setSelectionRange(nameBox.value.length, nameBox.value.length);
+    } else {
+      SET.name = playerName(); saveSet(); nameBox.blur(); layoutHud();
+    }
+  }catch(e){}
+}
+if(nameBox){
+  nameBox.addEventListener('input', function(){
+    SET.name = nameBox.value.slice(0, 14);
+    saveSet(); layoutHud();
+  });
+  nameBox.addEventListener('blur', function(){ SET.name = playerName(); saveSet(); layoutHud(); });
+  nameBox.addEventListener('keydown', function(e){ if(e.key === 'Enter' || e.keyCode === 13){ e.preventDefault(); nameEdit(false); } });
+}
 function netSend(o){ try { if(NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(o)); } catch(e){} }
 function netConnect(cb){
   if(NET.ws && NET.ws.readyState === 1){ cb && cb(); return; }
@@ -2740,7 +2816,7 @@ function netConnect(cb){
     if(m.t === 'hello'){ NET.me = m.id; return; }
     if(m.t === 'room'){
       NET.code = m.code || NET.code; NET.players = m.players || []; NET.host = m.hostId || '';
-      NET.msg = ''; NET.err = ''; NET.joinedAs = ''; NET.revTried = false; layoutHud(); return;
+      NET.msg = ''; NET.err = ''; NET.joinedAs = ''; NET.revTried = false; netTouchPlayers(NET.players); layoutHud(); return;
     }
     if(m.t === 'host'){ NET.host = NET.me; return; }
     if(m.t === 'err'){
@@ -2752,7 +2828,7 @@ function netConnect(cb){
         if(rev !== NET.joinedAs){
           NET.revTried = true; NET.joinedAs = rev;
           NET.err = ''; NET.msg = 'بجرّب الكود بالعكس…'; layoutHud();
-          netSend({t:'join', code:rev, name:'رايان'});
+          netSend({t:'join', code:rev, name:playerName()});
         }
       }
       return;
@@ -2769,7 +2845,7 @@ function netConnect(cb){
       return;
     }
     if(m.t === 'state'){
-      NET.players = m.players || []; netPlaceRemote();
+      NET.players = m.players || []; netPlaceRemote(); netTouchPlayers(NET.players);
       if(ONLINE && RACE.done){
         for(const p of NET.players){ if(p.id === NET.me && p.place) RACE.place = p.place; }
       }
@@ -2782,12 +2858,12 @@ function netConnect(cb){
     }
   };
 }
-function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:'رايان'}); }); }
+function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName()}); }); }
 function netJoin(code){
   PANEL = 'net'; layoutHud(); netCodeFocus(false);
   const c = netParseCode(code) || String(code || '').replace(/[^0-9]/g, '').slice(0, 6);
   NET.joinedAs = c; NET.revTried = false; NET.err = ''; NET.msg = '';
-  netConnect(function(){ netSend({t:'join', code:c, name:'رايان'}); });
+  netConnect(function(){ netSend({t:'join', code:c, name:playerName()}); });
 }
 function netLeave(){ netSend({t:'leave'}); NET.code=''; NET.players=[]; NET.order=null; NET.pending=false; remoteCars.forEach(function(c){ c.group.visible=false; }); layoutHud(); }
 function netPlaceRemote(){
@@ -2991,15 +3067,16 @@ function drawNet(){
       if(p){
         glass(rx, ry, rw, rowH, S*0.018, isMe ? 'rgba(255,255,255,0.085)' : 'rgba(255,255,255,0.045)',
               isMe ? 'rgba(' + ACCENT + ',0.45)' : LK.pal.chipLine, 1.2);
-        /* status dot */
-        g.fillStyle = 'rgba(' + ACCENT + ',0.95)';
+        /* status dot: connected, parked, or gone quiet */
+        const st = netStateOf(p);
+        g.fillStyle = st.col;
         g.beginPath(); g.arc((LANG === 'ar') ? rx + rw - S*0.032 : rx + S*0.032, ry + rowH/2, S*0.011, 0, 7); g.fill();
         g.textAlign = (LANG === 'ar') ? 'right' : 'left';
         g.fillStyle = 'rgba(238,243,255,0.95)'; g.font = fk(700, S*0.026);
         g.fillText(p.name || 'لاعب', (LANG === 'ar') ? rx + rw - S*0.058 : rx + S*0.058, ry + rowH/2);
         g.textAlign = (LANG === 'ar') ? 'left' : 'right';
         g.fillStyle = 'rgba(200,212,235,0.6)'; g.font = fk(600, S*0.021);
-        const tag = (isMe ? 'انت' : '') + (isHost ? (isMe ? ' · صاحب الغرفة' : 'صاحب الغرفة') : '');
+        const tag = (isMe ? 'انت · ' + st.label : st.label) + (isHost ? ' · صاحب الغرفة' : '');
         g.fillText(tag, (LANG === 'ar') ? rx + S*0.026 : rx + rw - S*0.026, ry + rowH/2);
       } else {
         g.save();
