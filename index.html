@@ -2276,6 +2276,11 @@ function exitGame(){
 function resetRace(){
   RACE.done = false; RACE.time = 0; RACE.place = 1; RACE.maxSpeed = 0;
   car.speed = 0; car.dist = 0; car.x = 0; car.heading = 0;
+  /* every race starts at world z = 0 on every phone: the scene is drawn relative
+     to the car, so this moves the road, not the car on screen. Without it a
+     restarted race kept the previous race's world offset and the other player's
+     car was drawn a whole track length away. */
+  car.z = 0;
   traffic.forEach(function(t, i){ t.d = -10 - i*7; t.x = t.homeX; t.targetX = t.homeX; t.speed = 54 + i*1.6; });
   simTime = 0;
   tlIndex = 0;
@@ -2713,6 +2718,7 @@ function netStateOf(p){
   const gone = {key:'gone', label:'بعيد', col:'rgba(255,120,140,0.95)'};
   if(!p) return gone;
   if(p.id === NET.me) return NET.connected ? on : {key:'gone', label:'مش متصل', col:gone.col};
+  if(p.done) return {key:'idle', label:'وصل', col:idle.col};
   const inRace = ONLINE && !MENU && !PAUSED && !RACE.done && !!NET.raceT0;
   if(!inRace) return on;
   const quiet = Date.now() - ((NET.seen || {})[p.id] || 0);
