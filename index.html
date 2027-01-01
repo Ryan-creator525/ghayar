@@ -1787,6 +1787,7 @@ function rowsLayout(groups, rowH, rowGap, topY){
     const chips = gr.items.map(function(it, i){
       const slot = (LANG === 'ar') ? (n - 1 - i) : i;
       const c = {key: it.key, label: it.label, x: startX + slot*(cw + gap), y: y, w: cw, h: rowH};
+      if(it.dot !== undefined) c.dot = it.dot;
       items.push(c);
       return c;
     });
@@ -1801,7 +1802,7 @@ function menuLayout(){
   const S = Math.min(W, H);
   const rowH = Math.round(S*0.075), rowGap = Math.round(S*0.018);
   const L0 = rowsLayout([
-    {title:'العربية', items: CARS.map(function(c,i){ return {key:'car:'+i, label:c.name}; })},
+    {title:'العربية', items: CARS.map(function(c,i){ return {key:'car:'+i, label:c.name, dot:c.color}; })},
     {title:'الخريطة', items: MAPS.map(function(m){ return {key:'map:'+m.id, label: (LANG === 'en') ? m.en : m.name}; })},
     {title:'الوقت',   items: THEME_KEYS.map(function(k){ return {key:'theme:'+k, label:THEMES[k].label}; })},
     {title:'التحكم',  items: CTRLS.map(function(c){ return {key:'ctrl:'+c.k, label:c.label}; })},
@@ -1897,6 +1898,22 @@ function chipDraw(c, active, S){
   if(!active){
     g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1.4;
     rr(g, c.x, c.y, c.w, c.h, S*0.018); g.stroke();
+  }
+  if(c.dot !== undefined && c.dot !== null){
+    const dr = Math.min(c.h*0.19, S*0.015);
+    const dcx = (LANG === 'ar') ? (c.x + c.w - dr*2.8) : (c.x + dr*2.8);
+    const hex = '#' + ('000000' + c.dot.toString(16)).slice(-6);
+    g.save();
+    g.beginPath(); g.arc(dcx, c.y + c.h/2, dr*1.9, 0, Math.PI*2);
+    g.fillStyle = active ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.10)';
+    g.fill();
+    g.beginPath(); g.arc(dcx, c.y + c.h/2, dr, 0, Math.PI*2);
+    g.fillStyle = hex; g.fill();
+    g.strokeStyle = active ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.85)';
+    g.lineWidth = 1.6; g.stroke();
+    g.beginPath(); g.arc(dcx - dr*0.3, c.y + c.h/2 - dr*0.3, dr*0.34, 0, Math.PI*2);
+    g.fillStyle = 'rgba(255,255,255,0.55)'; g.fill();
+    g.restore();
   }
   g.fillStyle = active ? '#08130a' : 'rgba(234,240,255,0.9)';
   g.font = fk(active ? 800 : 600, S*0.024);
@@ -2629,7 +2646,7 @@ function setKey(k, on){
   if(k === 'net:join'){ NET.keypad = ''; PANEL = 'code'; layoutHud(); netCodeFocus(true); return; }
   if(k === 'net:start'){
     if(NET.players.length < 2){ NET.err = ''; NET.msg = 'مستني لاعب تاني يدخل'; layoutHud(); return; }
-    netSend({t:'start', map:MAP}); return;
+    netSend({t:'start', map:MAP, car:carIdx, col:carColour()}); return;
   }
   if(k === 'net:leave'){ netLeave(); PANEL = 'home'; layoutHud(); return; }
   if(k === 'download'){
@@ -2943,10 +2960,32 @@ const NET_URL = qs.get('srv') || 'wss://dos-rooms.ghayar-rooms.workers.dev';
 const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false, gridX:0, acc:0, raceT0:0};
 const remoteCars = [];
 for(let i=0;i<5;i++){
-  const c = makeCar({simple:true, color:[0x8c1d2a,0x2a6f4a,0x6a4a8c,0xb8862a,0x2a4a8c][i]});
-  c.group.visible = false;
-  scene.add(c.group);
-  remoteCars.push(c);
+  const g = new THREE.Group();
+  g.visible = false;
+  scene.add(g);
+  remoteCars.push({group:g, key:null});
+}
+/* the car another player picked, built from the same models the player uses;
+   falls back to the simple body until the models have loaded */
+function buildRemoteCar(idx, colHex){
+  const i = (CARS[idx] ? idx : 0);
+  const base = carSlots[i];
+  let g;
+  if(base){
+    g = base.clone(true);
+    g.traverse(function(o){
+      if(o.isMesh && o.material){
+        o.material = o.material.clone();
+        if(colHex && /paint|body|car/i.test(o.name)) o.material.color.set(colHex);
+        o.frustumCulled = false;
+      }
+    });
+    g.visible = true;
+  } else {
+    const c = makeCar({simple:true, color:(CARS[i] ? CARS[i].color : 0x888888)});
+    g = c.group;
+  }
+  return g;
 }
 /* starting grid: every player in the room gets its own lane at the line,
    in the same order on both phones, so two cars stand side by side */
@@ -3115,12 +3154,13 @@ function netConnect(cb){
     }
   };
 }
-function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName(), map:MAP}); }); }
+function carColour(){ const c = CARS[carIdx]; return '#' + ('000000' + (c ? c.color : 0x888888).toString(16)).slice(-6); }
+function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName(), map:MAP, car:carIdx, col:carColour()}); }); }
 function netJoin(code){
   PANEL = 'net'; layoutHud(); netCodeFocus(false);
   const c = netParseCode(code) || String(code || '').replace(/[^0-9]/g, '').slice(0, 6);
   NET.joinedAs = c; NET.revTried = false; NET.err = ''; NET.msg = '';
-  netConnect(function(){ netSend({t:'join', code:c, name:playerName(), map:MAP}); });
+  netConnect(function(){ netSend({t:'join', code:c, name:playerName(), map:MAP, car:carIdx, col:carColour()}); });
 }
 function netLeave(){ netSend({t:'leave'}); NET.code=''; NET.players=[]; NET.order=null; NET.pending=false; remoteCars.forEach(function(c){ c.group.visible=false; }); layoutHud(); }
 function netPlaceRemote(){
@@ -3128,6 +3168,14 @@ function netPlaceRemote(){
   remoteCars.forEach(function(c, i){
     const p = others[i];
     if(!p || p.d === undefined){ c.group.visible = false; return; }
+    const wantIdx = (p.car !== undefined && p.car !== null && CARS[parseInt(p.car, 10)]) ? parseInt(p.car, 10) : 0;
+    const wantCol = p.col || null;
+    const wantKey = wantIdx + '|' + (wantCol || '');
+    if(c.key !== wantKey){
+      c.group.clear();
+      c.group.add(buildRemoteCar(wantIdx, wantCol));
+      c.key = wantKey;
+    }
     c.group.visible = true;
     /* same coordinate space as the local car: the room distance is measured from
        this race's start line, and car.z keeps growing across races.
@@ -3161,7 +3209,7 @@ function netTick(dt){
   const now = performance.now();
   if(now - lastNetSend > 100){
     lastNetSend = now;
-    netSend({t:'pos', x: car.x, d: car.dist, s: car.speed});
+    netSend({t:'pos', x: car.x, d: car.dist, s: car.speed, car: carIdx, col: carColour()});
   }
 }
 function netFinish(){
@@ -3426,6 +3474,8 @@ window.__ui = function(){
           items: (L.menuItems || []).map(function(c){ return {key: c.key, x: c.x, y: c.y, w: c.w, h: c.h}; })};
 };
 window.__map = function(id){ return setMap(id); };
+/* test hook: drop a synthetic remote player into the room view */
+window.__remote = function(list){ NET.players = list || []; netPlaceRemote(); return remoteCars.map(function(c){ return {vis:c.group.visible, key:c.key, x:+c.group.position.x.toFixed(2), z:+c.group.position.z.toFixed(2)}; }); };
 window.__mapdbg = function(){ return {map:MAP, theme:THEME, bld:buildingMeshes[0].inst.visible, shop:shops[0].inst.visible, lamp:lamps[0].poles.visible, tree:trees[0].trunkInst.visible, dune:duneInst.visible, post:postInst.visible, tower:tower.visible, groundMap:!!ground.material.map, fog:scene.fog.color.getHexString()}; };
 window.__quality = function(q){ SET.quality = q; applyQuality(); return {q: SET.quality, dpr: DPR, post: !POST_OFF, fogFar: scene.fog.far, buildings: buildingMeshes.map(function(m){ return m.inst.count; })}; };
 window.__fps = function(){ return {fps: FPS, w: W, h: H, dpr: DPR}; };
@@ -3737,6 +3787,22 @@ function skinUI(pal){
     rr(g, c.x, c.y, c.w, c.h, r); g.fill();
     g.restore();
     if(!active){ g.strokeStyle = pal.chipLine; g.lineWidth = 1.2; rr(g, c.x, c.y, c.w, c.h, r); g.stroke(); }
+    if(c.dot !== undefined && c.dot !== null){
+      const dr = Math.min(c.h*0.19, S*0.015);
+      const dcx = (LANG === 'ar') ? (c.x + c.w - dr*2.8) : (c.x + dr*2.8);
+      const hex = '#' + ('000000' + c.dot.toString(16)).slice(-6);
+      g.save();
+      g.beginPath(); g.arc(dcx, c.y + c.h/2, dr*1.9, 0, Math.PI*2);
+      g.fillStyle = active ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.10)';
+      g.fill();
+      g.beginPath(); g.arc(dcx, c.y + c.h/2, dr, 0, Math.PI*2);
+      g.fillStyle = hex; g.fill();
+      g.strokeStyle = active ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.85)';
+      g.lineWidth = 1.6; g.stroke();
+      g.beginPath(); g.arc(dcx - dr*0.3, c.y + c.h/2 - dr*0.3, dr*0.34, 0, Math.PI*2);
+      g.fillStyle = 'rgba(255,255,255,0.5)'; g.fill();
+      g.restore();
+    }
     g.fillStyle = active ? pal.ink : 'rgba(232,240,255,0.88)';
     g.font = fk(active ? 800 : 600, S*0.024);
     g.textAlign = 'center'; g.textBaseline = 'middle';
