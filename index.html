@@ -2957,7 +2957,7 @@ function updatePosts(){
 
 /* ------------------------------------------------------------------ online rooms */
 const NET_URL = qs.get('srv') || 'wss://dos-rooms.ghayar-rooms.workers.dev';
-const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false, gridX:0, acc:0, raceT0:0};
+const NET = {ws:null, code:'', me:'', players:[], host:'', err:'', msg:'', keypad:'', startAt:0, offset:0, order:null, pending:false, connected:false, gridX:0, acc:0, raceT0:0, pingTimer:null, reconnectLeft:1, lastCode:''};
 const remoteCars = [];
 for(let i=0;i<5;i++){
   const g = new THREE.Group();
@@ -3097,19 +3097,47 @@ if(nameBox){
   nameBox.addEventListener('keydown', function(e){ if(e.key === 'Enter' || e.keyCode === 13){ e.preventDefault(); nameEdit(false); } });
 }
 function netSend(o){ try { if(NET.ws && NET.ws.readyState === 1) NET.ws.send(JSON.stringify(o)); } catch(e){} }
+function netReset(msg){
+  NET.connected = false;
+  NET.code = ''; NET.players = []; NET.order = null; NET.host = ''; NET.pending = false; NET.startAt = 0;
+  NET.opened = false;
+  remoteCars.forEach(function(c){ c.group.visible = false; c.key = null; });
+  if(NET.pingTimer){ clearInterval(NET.pingTimer); NET.pingTimer = null; }
+  NET.msg = '';
+  /* back to the entry screen with both buttons live and a line that says why,
+     so a player whose room died is never stuck on a dead room */
+  NET.err = msg || 'الاتصال بالسيرفر اتقطع';
+  PANEL = 'net';
+  layoutHud();
+}
 function netConnect(cb){
   if(NET.ws && NET.ws.readyState === 1){ cb && cb(); return; }
-  NET.err = ''; NET.msg = 'بوصّل بالسيرفر…';
+  NET.err = ''; NET.msg = 'بوصّل بالسيرفر…'; NET.opened = false;
   try { NET.ws = new WebSocket(NET_URL); } catch(e){ NET.err = 'مش قادر أوصل للسيرفر'; NET.msg = ''; return; }
-  NET.ws.onopen = function(){ NET.connected = true; NET.msg = ''; cb && cb(); };
+  NET.ws.onopen = function(){
+    NET.connected = true; NET.msg = '';
+    if(NET.opened){ return; }
+    NET.opened = true;
+    /* a quiet socket gets dropped by the network; a small ping keeps the room
+       (and the server's copy of it) alive while the phone sits in a menu */
+    if(NET.pingTimer) clearInterval(NET.pingTimer);
+    NET.pingTimer = setInterval(function(){
+      if(!NET.ws || NET.ws.readyState > 1){ netReset('الغرفة اتقفلت — اعمل غرفة جديدة أو ادخل بكود'); return; }
+      if(NET.ws.readyState === 1) netSend({t:'ping'});
+    }, 20000);
+    cb && cb();
+  };
   NET.ws.onerror = function(){ NET.err = 'السيرفر مش راد'; NET.msg = ''; };
-  NET.ws.onclose = function(){ NET.connected = false; NET.code = ''; NET.msg = ''; };
+  NET.ws.onclose = function(){
+    const hadCode = NET.code || NET.lastCode;
+    netReset(hadCode ? 'الغرفة اتقفلت — اعمل غرفة جديدة أو ادخل بكود' : 'الاتصال بالسيرفر اتقطع');
+  };
   NET.ws.onmessage = function(ev){
     let m = null;
     try { m = JSON.parse(ev.data); } catch(e){ return; }
     if(m.t === 'hello'){ NET.me = m.id; return; }
     if(m.t === 'room'){
-      NET.code = m.code || NET.code; NET.players = m.players || []; NET.host = m.hostId || '';
+      NET.code = m.code || NET.code; NET.lastCode = NET.code; NET.reconnectLeft = 1; NET.players = m.players || []; NET.host = m.hostId || '';
       if(m.map != null && m.map !== MAP) setMap(m.map);
       NET.msg = ''; NET.err = ''; NET.joinedAs = ''; NET.revTried = false; netTouchPlayers(NET.players); layoutHud(); return;
     }
@@ -3155,11 +3183,11 @@ function netConnect(cb){
   };
 }
 function carColour(){ const c = CARS[carIdx]; return '#' + ('000000' + (c ? c.color : 0x888888).toString(16)).slice(-6); }
-function netCreate(){ PANEL = 'net'; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName(), map:MAP, car:carIdx, col:carColour()}); }); }
+function netCreate(){ PANEL = 'net'; NET.reconnectLeft = 1; NET.lastCode = ''; layoutHud(); netConnect(function(){ netSend({t:'create', name:playerName(), map:MAP, car:carIdx, col:carColour()}); }); }
 function netJoin(code){
   PANEL = 'net'; layoutHud(); netCodeFocus(false);
   const c = netParseCode(code) || String(code || '').replace(/[^0-9]/g, '').slice(0, 6);
-  NET.joinedAs = c; NET.revTried = false; NET.err = ''; NET.msg = '';
+  NET.joinedAs = c; NET.revTried = false; NET.err = ''; NET.msg = ''; NET.reconnectLeft = 1; NET.lastCode = c;
   netConnect(function(){ netSend({t:'join', code:c, name:playerName(), map:MAP, car:carIdx, col:carColour()}); });
 }
 function netLeave(){ netSend({t:'leave'}); NET.code=''; NET.players=[]; NET.order=null; NET.pending=false; remoteCars.forEach(function(c){ c.group.visible=false; }); layoutHud(); }
@@ -3475,6 +3503,21 @@ window.__ui = function(){
 };
 window.__map = function(id){ return setMap(id); };
 /* test hook: drop a synthetic remote player into the room view */
+window.__netinfo = function(){ return {code:NET.code, last:NET.lastCode, conn:NET.connected, err:NET.err, players:NET.players.length, panel:PANEL, reconnects:NET.reconnectLeft}; };
+window.__dropTest = function(allowReconnect){
+  ONLINE = true; PANEL = 'net'; NET.reconnectLeft = allowReconnect ? 1 : 0; NET.lastCode = '';
+  layoutHud();
+  netConnect(function(){
+    netSend({t:'create', name:playerName(), map:MAP, car:carIdx, col:carColour()});
+  });
+  return 'started';
+};
+window.__forceDrop = function(allowReconnect){
+  NET.reconnectLeft = allowReconnect ? 1 : 0;
+  const was = NET.connected;
+  try{ NET.ws.close(); }catch(e){}
+  return 'wasConnected=' + was;
+};
 window.__remote = function(list){ NET.players = list || []; netPlaceRemote(); return remoteCars.map(function(c){ return {vis:c.group.visible, key:c.key, x:+c.group.position.x.toFixed(2), z:+c.group.position.z.toFixed(2)}; }); };
 window.__mapdbg = function(){ return {map:MAP, theme:THEME, bld:buildingMeshes[0].inst.visible, shop:shops[0].inst.visible, lamp:lamps[0].poles.visible, tree:trees[0].trunkInst.visible, dune:duneInst.visible, post:postInst.visible, tower:tower.visible, groundMap:!!ground.material.map, fog:scene.fog.color.getHexString()}; };
 window.__quality = function(q){ SET.quality = q; applyQuality(); return {q: SET.quality, dpr: DPR, post: !POST_OFF, fogFar: scene.fog.far, buildings: buildingMeshes.map(function(m){ return m.inst.count; })}; };
