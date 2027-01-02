@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>car shots</title>
+<style>
+  html,body{margin:0;overflow:hidden;
+    background:radial-gradient(120% 95% at 50% 34%, #232c3d 0%, #141a26 46%, #080b12 78%, #05070d 100%)}
+  canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="./carmodels.js"></script>
+<script type="module">
+import * as THREE from './three.module.js';
+import { GLTFLoader } from './GLTFLoader.js';
+
+const qs = new URLSearchParams(location.search);
+const W = parseInt(qs.get('w') || '880', 10);
+const H = parseInt(qs.get('h') || '640', 10);
+const FOV = parseFloat(qs.get('fov') || '32');
+const YAW = parseFloat(qs.get('yaw') || '40');      // degrees off the car's nose
+const EL  = parseFloat(qs.get('el') || '13');       // camera elevation, degrees
+const DIST = parseFloat(qs.get('d') || '7.2');
+const BG = parseInt(qs.get('bg') || '0x0a0d15', 16);
+
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:true});
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+renderer.setPixelRatio(1);
+renderer.setSize(W, H, false);
+
+const scene = new THREE.Scene();
+scene.background = null;
+
+/* ---- same reflection environment as the game ---- */
+const envScene = new THREE.Scene();
+envScene.background = new THREE.Color(0x070b16);
+{
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(60, 16, 12), new THREE.MeshBasicMaterial({color:0x101a34, side:THREE.BackSide}));
+  envScene.add(glow);
+  for(let i=0; i<26; i++){
+    const a = Math.random()*Math.PI*2, r = 22 + Math.random()*22;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(2 + Math.random()*5, 1 + Math.random()*7, 1),
+      new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL(Math.random()*0.12 + 0.05, 0.7, 0.6).multiplyScalar(2.4)}));
+    b.position.set(Math.cos(a)*r, Math.random()*16 - 2, Math.sin(a)*r);
+    b.lookAt(0, 3, 0);
+    envScene.add(b);
+  }
+}
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(envScene, 0.06).texture;
+pmrem.dispose();
+
+/* ---- same lights as the game, plus one soft studio key so the dark paint reads ---- */
+scene.add(new THREE.HemisphereLight(0x2c3f68, 0x05070c, 0.55));
+const moon = new THREE.DirectionalLight(0x9db6ea, 0.35);
+moon.position.set(-60, 90, 40);
+scene.add(moon);
+
+const key = new THREE.SpotLight(0xdfe9ff, 20, 15, 1.3, 1.0, 1.5);
+key.position.set(0, 5.2, 0.4);
+key.target.position.set(0, 0.5, 0);
+scene.add(key, key.target);
+
+const fill = new THREE.DirectionalLight(0xbfd2ff, 0.55);
+fill.position.set(5, 6, -7);
+scene.add(fill);
+const rim = new THREE.DirectionalLight(0xffd0a0, 0.5);
+rim.position.set(-6, 3.2, 7);
+scene.add(rim);
+
+/* ---- contact shadow, same soft ellipse the game uses ---- */
+function radialGlow(){
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64,64,0,64,64,64);
+  g.addColorStop(0,'rgba(0,0,0,0.85)'); g.addColorStop(0.55,'rgba(0,0,0,0.35)'); g.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0,0,128,128);
+  return new THREE.CanvasTexture(c);
+}
+const shadowTex = radialGlow();
+const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.MeshBasicMaterial({map:shadowTex, transparent:true, depthWrite:false, opacity:0.9}));
+shadow.rotation.x = -Math.PI/2;
+shadow.position.y = 0.004;
+shadow.material.opacity = 0.55;
+scene.add(shadow);
+
+const CAR_MODELS = [
+  {key:'coupe',  file:'./models/car-coupe.glb',  rot:Math.PI, len:4.3},
+  {key:'exotic', file:'./models/car-exotic.glb', rot:Math.PI, len:4.5},
+  {key:'suv',    file:'./models/car-suv.glb',    rot:Math.PI, len:4.8},
+  {key:'pickup', file:'./models/car-pickup.glb', rot:Math.PI, len:5.0}
+];
+const CARS = [
+  {name:'كوبيه',  color:0x1e2a44},
+  {name:'سبورت',  color:0x8c1d2a},
+  {name:'جيب',    color:0x2a3a30},
+  {name:'بيك أب', color:0x3a3f4a}
+];
+
+const cam = new THREE.PerspectiveCamera(FOV, W/H, 0.1, 200);
+const look = new THREE.Vector3(0, 0.72, 0);
+function placeCam(){
+  const a = YAW * Math.PI/180, e = EL * Math.PI/180;
+  const d = DIST;
+  cam.position.set(Math.sin(a)*Math.cos(e)*d, Math.sin(e)*d + 0.72, -Math.cos(a)*Math.cos(e)*d);
+  cam.lookAt(look);
+  cam.updateMatrixWorld(true);
+}
+placeCam();
+
+const slots = [];
+const paints = [];
+function b64ToBuf(b64){
+  const bin = atob(b64); const n = bin.length; const bytes = new Uint8Array(n);
+  for(let i=0;i<n;i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+const loader = new GLTFLoader();
+let done = 0;
+CAR_MODELS.forEach(function(cfg, idx){
+  const apply = function(gltf){
+    const m = gltf.scene;
+    const drop = [];
+    m.traverse(function(o){ if(o.name === 'Fabric' || (o.parent && o.parent.name === 'Fabric')) drop.push(o); });
+    drop.forEach(function(o){ if(o.parent) o.parent.remove(o); });
+    m.rotation.y = cfg.rot;
+    m.updateMatrixWorld(true);
+    let box = new THREE.Box3().setFromObject(m);
+    const size = box.getSize(new THREE.Vector3());
+    m.scale.setScalar(cfg.len / Math.max(size.x, size.z));
+    m.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(m);
+    const ctr = box.getCenter(new THREE.Vector3());
+    m.position.x -= ctr.x; m.position.z -= ctr.z; m.position.y -= box.min.y;
+    m.traverse(function(o){
+      if(o.isMesh && o.material){
+        o.material.envMapIntensity = 1.8;
+        o.material.needsUpdate = true;
+        o.frustumCulled = false;
+        if(/paint|body|car/i.test(o.name)){ (paints[idx] = paints[idx] || []).push(o.material); window.__paintNames = (window.__paintNames||[]).concat([idx+':'+o.name]); }
+      }
+    });
+    m.visible = false;
+    slots[idx] = m;
+    scene.add(m);
+    done++;
+    if(done === CAR_MODELS.length) show(parseInt(qs.get('i') || '0', 10));
+  };
+  const embedded = (window.CAR_B64 && cfg.key && window.CAR_B64[cfg.key]) ? window.CAR_B64[cfg.key] : null;
+  if(embedded) loader.parse(b64ToBuf(embedded), '', apply, function(err){ window.__err = String(err); });
+  else loader.load(cfg.file, apply, undefined, function(err){ window.__err = String(err); });
+});
+
+function show(i){
+  i = Math.max(0, Math.min(3, i));
+  slots.forEach(function(m, k){ if(m) m.visible = (k === i); });
+  const col = new THREE.Color(CARS[i].color);
+  (paints[i] || []).forEach(function(m){ m.color.copy(col); m.needsUpdate = true; });
+  const len = CAR_MODELS[i].len;
+  shadow.scale.set(len*1.25, len*1.9, 1);
+  look.set(0, 0.72, 0);
+  placeCam();
+  renderer.render(scene, cam);
+  window.__i = i;
+  window.__ready = true;
+  return i;
+}
+window.__setCar = show;
+window.__cam = function(o){
+  if(o.fov) { cam.fov = o.fov; cam.updateProjectionMatrix(); }
+  if(o.d) { /* handled by caller via query */ }
+  return true;
+};
+window.__render = function(){ renderer.render(scene, cam); };
+</script>
+</body>
+</html>
